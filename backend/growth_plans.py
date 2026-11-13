@@ -83,15 +83,40 @@ class Plans:
         self.store.end_plans(now, plan_id=p["id"])
         return self.store.update_plan(p["id"], archived_at=now)
 
+    def unarchive(self, user, pid):
+        """Back on the plans list. The strategy links archiving ended stay in their history: apply it again to track."""
+        p = self.get(user, pid)
+        return self.store.update_plan(p["id"], archived_at=None) if p["archived_at"] else p
+
+    # the plans' status rule: On track = |actual / plan - 1| <= factor x the monthly target rate (per user)
+    SETTING = "plans.onTrackFactor"
+    DEFAULT_FACTOR = 0.5
+    FACTOR_RANGE = (0.05, 3.0)
+
+    def settings(self, user):
+        raw = self.store.user_pref(user.id, self.SETTING)
+        try:
+            v = float(raw) if raw is not None else self.DEFAULT_FACTOR
+        except ValueError:
+            v = self.DEFAULT_FACTOR
+        return {"onTrackFactor": v}
+
+    def save_settings(self, user, on_track_factor):
+        lo, hi = self.FACTOR_RANGE
+        if isinstance(on_track_factor, bool) or not isinstance(on_track_factor, (int, float)) or not lo <= on_track_factor <= hi:
+            raise Refused(f"The On-track factor is a number from {lo:g} to {hi:g} (0.5 = half a month's target).", 400)
+        self.store.set_user_pref(user.id, self.SETTING, str(float(on_track_factor)))
+        return self.settings(user)
+
     def applied_to(self, user, pid):
         """Strategies the plan is active on now: [{id, name}]."""
         return self.links(user, pid)[0]
 
     def links(self, user, pid):
-        """([{id, name}] using it now, [{id, name}] used it before but not now)."""
+        """([{id, name}] using it now, in the order they were applied, [{id, name}] used it before but not now)."""
         p = self.get(user, pid)
         active, before = {}, {}
-        for m in self.store.plan_mappings(plan_id=p["id"]):
+        for m in reversed(self.store.plan_mappings(plan_id=p["id"])):  # oldest first: appliedTo[0] = the first applied
             st = self.store.strategy(m["strategy_id"])
             (before if m["ended_at"] else active)[st["id"]] = {"id": st["id"], "name": st["name"]}
         return list(active.values()), [v for k, v in before.items() if k not in active]

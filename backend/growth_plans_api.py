@@ -7,6 +7,9 @@ growth_plans_api.py - Growth Plans of the signed-in user (growth_plans.py has th
     PATCH /api/plans/{id} {name?, yearlyPct?, method?, initialCapital?, startMonth?, years?}   ("+5 years": years + 5)
     DELETE /api/plans/{id}                          the plan and all its links (active + history), for good
     POST  /api/plans/{id}/archive                   (ends its active links; history kept)
+    POST  /api/plans/{id}/unarchive                 back on the list (links ended by archiving stay ended)
+    GET   /api/plans/settings                       {"onTrackFactor": 0.5}: On track = within ± factor x the monthly
+    PUT   /api/plans/settings {onTrackFactor}       target of plan capital (per user, th_user_prefs)
     plans carry "appliedTo" (strategies using it now) and "usedBefore" (strategies that used it earlier)
     POST  /api/strategies/{id}/plan {planId, initialCapital?}  apply (ends the active one; default capital = strategy's)
     DELETE /api/strategies/{id}/plan                remove the active plan (kept in history)
@@ -38,6 +41,10 @@ class PlanEdit(BaseModel):
     startMonth: str | None = None
 
 
+class SettingsBody(BaseModel):
+    onTrackFactor: float
+
+
 class ApplyBody(BaseModel):
     planId: int
     initialCapital: float | None = None
@@ -60,6 +67,14 @@ def register(app, plans, live=None):
     def list_plans(request: Request, archived: bool = False):
         user = request.state.user
         return {"plans": [with_links(user, p) for p in plans.list(user, archived)]}
+
+    @app.get("/api/plans/settings")  # before /api/plans/{pid}
+    def get_settings(request: Request):
+        return plans.settings(request.state.user)
+
+    @app.put("/api/plans/settings")
+    def put_settings(body: SettingsBody, request: Request):
+        return run(plans.save_settings, request.state.user, body.onTrackFactor)
 
     @app.post("/api/plans")
     def create(body: PlanBody, request: Request):
@@ -85,6 +100,10 @@ def register(app, plans, live=None):
     @app.post("/api/plans/{pid}/archive")
     def archive(pid: str, request: Request):
         return {"plan": public_plan(run(plans.archive, request.state.user, pid))}
+
+    @app.post("/api/plans/{pid}/unarchive")
+    def unarchive(pid: str, request: Request):
+        return {"plan": with_links(request.state.user, run(plans.unarchive, request.state.user, pid))}
 
     @app.post("/api/strategies/{sid}/plan")
     def apply(sid: str, body: ApplyBody, request: Request):

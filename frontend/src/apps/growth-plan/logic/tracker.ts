@@ -20,11 +20,14 @@ export interface TrackerInput {
   days: DayNet[];
   flows: Flow[];
   today: string; // 'YYYY-MM-DD' (IST, from the backend)
+  onTrackFactor?: number; // the per-user On-track factor (default DEFAULT_ON_TRACK_FACTOR)
 }
 
 export type Tone = 'met' | 'below' | 'loss' | 'flat' | 'future';
 export type Standing = 'ahead' | 'on track' | 'behind';
-export const ON_TRACK_BAND = 0.0025; // ±0.25 % of plan capital counts as on track
+/** On track = actual within ± factor × one month's target rate of the plan capital (Naveen, 13-Nov-2026: half a
+ *  month's target, so 1.81 %/month → ±0.905 %). The factor is a per-user setting (backend th_user_prefs). */
+export const DEFAULT_ON_TRACK_FACTOR = 0.5;
 
 export interface CatchUp {
   thisMonth: number; // to be back on plan by the end of the current month, in one go
@@ -81,9 +84,12 @@ export function catchUp(actualNow: number, planEndThisMonth: number, planYearEnd
   };
 }
 
-export function standingOf(actual: number, plan: number): Standing {
+/** Ahead / on track / behind: the gap actual ÷ plan − 1 against ± factor × the monthly target rate. */
+export function standingOf(actual: number, plan: number, rate: number, factor = DEFAULT_ON_TRACK_FACTOR): Standing {
   const d = actual / plan - 1;
-  return d > ON_TRACK_BAND ? 'ahead' : d < -ON_TRACK_BAND ? 'behind' : 'on track';
+  const band = factor * rate;
+  const eps = 1e-12; // exactly on the band edge counts as on track
+  return d > band + eps ? 'ahead' : d < -band - eps ? 'behind' : 'on track';
 }
 
 export function track(input: TrackerInput) {
@@ -141,7 +147,7 @@ export function track(input: TrackerInput) {
       const monthsLeft = 12 - (cur.index % 12);
       cu = catchUp(actualNow, cur.planEnd, ms[11].planEnd, monthsLeft, planNow);
     }
-    out.push({ year: y, months: ms, planNow, actualNow: actual, standing: begun ? standingOf(actual, planNow) : null, catchUp: cu });
+    out.push({ year: y, months: ms, planNow, actualNow: actual, standing: begun ? standingOf(actual, planNow, rate, input.onTrackFactor ?? DEFAULT_ON_TRACK_FACTOR) : null, catchUp: cu });
   }
   return { rate, months, years: out, current: months.find((m) => m.when === 'current') ?? null, actualNow };
 }

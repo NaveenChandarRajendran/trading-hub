@@ -37,6 +37,11 @@ export const planApi = {
     requestJson<{ plan: Plan }>(API_BASE, `/api/plans/${id}`, { method: 'PATCH', body }).then((r) => r.plan),
   delete: (id: number) => requestJson<{ ok: boolean }>(API_BASE, `/api/plans/${id}`, { method: 'DELETE' }),
   archive: (id: number) => requestJson<{ plan: Plan }>(API_BASE, `/api/plans/${id}/archive`, { method: 'POST' }),
+  unarchive: (id: number) => requestJson<{ plan: Plan }>(API_BASE, `/api/plans/${id}/unarchive`, { method: 'POST' }).then((r) => r.plan),
+  get: (id: number, signal?: AbortSignal) => requestJson<{ plan: Plan }>(API_BASE, `/api/plans/${id}`, { signal }).then((r) => r.plan),
+  /** The per-user status rule: On track = within ± factor × the monthly target of plan capital (default 0.5). */
+  settings: (signal?: AbortSignal) => requestJson<{ onTrackFactor: number }>(API_BASE, '/api/plans/settings', { signal }),
+  saveSettings: (onTrackFactor: number) => requestJson<{ onTrackFactor: number }>(API_BASE, '/api/plans/settings', { method: 'PUT', body: { onTrackFactor } }),
   apply: (strategyId: number, planId: number, initialCapital?: number) =>
     requestJson<{ mapping: Mapping }>(API_BASE, `/api/strategies/${strategyId}/plan`, { method: 'POST', body: { planId, initialCapital } }),
   remove: (strategyId: number) => requestJson(API_BASE, `/api/strategies/${strategyId}/plan`, { method: 'DELETE' }),
