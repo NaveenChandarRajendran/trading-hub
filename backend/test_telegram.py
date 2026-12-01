@@ -344,3 +344,11 @@ def test_create_app_starts_and_stops_the_bot_with_the_backend(env):
         assert events == ["start"]
     assert events == ["start", "stop"]
     assert not hasattr(create_app(tracker, paper=paper, telegram=None).state, "telegram")  # no config: no bot
+
+
+def test_the_bot_token_never_reaches_the_logs():
+    import logging
+
+    import telegram_bot  # noqa: F401  (sets the levels on import)
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+    assert logging.getLogger("httpcore").getEffectiveLevel() >= logging.WARNING

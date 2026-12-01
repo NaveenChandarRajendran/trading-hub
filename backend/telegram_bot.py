@@ -18,6 +18,9 @@ import paper_trading as P
 from telegram_desk import DeskError
 
 log = logging.getLogger("telegram_bot")
+# httpx logs every request URL at INFO, and Telegram's URLs carry the bot token: keep it out of the logs
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 TICK_SECONDS = 3
 
 
