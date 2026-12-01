@@ -24,6 +24,8 @@ Rules (docs/features/paper-trade.md):
   when one leg fills, the other is cancelled; when the position closes, both are cancelled.
 - Partial exit (exit_partial): 25 / 50 / 75 / 100 % of the open lots at market, rounded down, at least 1 lot; a
   partial exit that would leave nothing is a full exit. The OCO legs follow the rest (above).
+- Target on LTP (opt-in per account, `target_on_ltp`; the Telegram strategy, ADR 0015): the OCO target triggers when
+  LTP >= target and then sells at market (walks the bids), like the stop mirrored. Off: it is the LIMIT SELL above.
 - Trailing stop (set_trail), on the OCO stop leg: distance and step in option points, optional start after a profit
   of `after` points. While active, the highest LTP since it was switched on minus the distance (rounded down to the
   tick) becomes the stop whenever that is at least `step` above the current stop. Only ever up. A manual move of the
@@ -221,7 +223,7 @@ class PaperEngine:
     `square_off`: the account's last-order / auto square-off time, 15:15 for every account except an algo that asks
     for another one (the ORB Algo: 15:25, ADR 0013). Never after the 15:30 close."""
 
-    def __init__(self, capital, holidays=NSE_HOLIDAYS, day=None, square_off=SQUARE_OFF):
+    def __init__(self, capital, holidays=NSE_HOLIDAYS, day=None, square_off=SQUARE_OFF, target_on_ltp=False):
         if capital <= 0:
             raise ValueError("capital must be positive")
         self.capital = float(capital)
@@ -230,6 +232,7 @@ class PaperEngine:
         if not SESSION_OPEN < square_off <= time(15, 30):
             raise ValueError("square-off must be inside the session (09:15-15:30)")
         self.square_off_at = square_off
+        self.target_on_ltp = target_on_ltp  # OCO target: trigger on LTP, fill at the bid (see the module notes)
         self.orders = {}      # id -> Order
         self.trades = []      # [Trade]
         self.positions = {}   # security_id -> Position
@@ -450,6 +453,11 @@ class PaperEngine:
             o.status, o.updated_at = TRIGGERED, now
             if o.order_type == SL:
                 return [Event("order", o.to_dict())] + self._evaluate(o, book, now)
+        if self.target_on_ltp and o.side == SELL and o.order_type == LIMIT and o.oco_group:
+            if book.ltp is None or book.ltp < o.price:
+                return []
+            w = walk_depth(book.bids, o.qty)
+            return self._fill(o, w[0], w[1], w[2], now) if w else []  # LTP hit but no bids yet: waits
         if o.order_type == MARKET or o.order_type == SLM:
             w = walk_depth(book.bids if o.side == SELL else book.asks, o.qty)
             return self._fill(o, w[0], w[1], w[2], now) if w else []  # triggered SL-M with empty depth waits

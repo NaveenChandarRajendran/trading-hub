@@ -119,6 +119,7 @@ class PaperService:
         self.listeners = []  # fn(pkt, now) for every market packet (the algo, the Scalper's pages)
         self.event_listeners = []  # fn(book, kind, data) for every account event (the /ws/scalper clients)
         self._extra_subs = {}  # owner -> feed keys kept subscribed for it (the algo's indices and options)
+        self.rules = {}  # strategy id -> {"square_off": time, "target_on_ltp": bool} (the Telegram strategy, ADR 0015)
         self.lock = threading.RLock()
         self.clients = set()
         self.books = {}  # strategy id -> Book
@@ -153,6 +154,27 @@ class PaperService:
                 self._sync_feed()
             return b
 
+    def set_rules(self, strategy, square_off=None, target_on_ltp=None):
+        """Account rules of one manual strategy, kept for every later day: its own last-order / square-off time
+        (09:15 < t <= 15:30) and whether its OCO targets trigger on LTP (paper_engine). Used by the Telegram desk."""
+        if square_off is not None and not time(9, 15) < square_off <= time(15, 30):
+            raise ValueError("square-off must be inside the session (09:15-15:30)")
+        with self.lock:
+            r = self.rules.setdefault(strategy["id"], {})
+            if square_off is not None:
+                r["square_off"] = square_off
+            if target_on_ltp is not None:
+                r["target_on_ltp"] = bool(target_on_ltp)
+            b = self.book(strategy)
+            self._apply_rules(b.strategy_id, b.engine)
+            return b
+
+    def _apply_rules(self, strategy_id, engine):
+        r = self.rules.get(strategy_id)
+        if r and engine is not None:
+            engine.square_off_at = r.get("square_off", engine.square_off_at)
+            engine.target_on_ltp = r.get("target_on_ltp", engine.target_on_ltp)
+
     def busy(self, strategy):
         """Open position or pending order today (strategies.Strategies asks before capital changes / archive)."""
         with self.lock:
@@ -184,6 +206,7 @@ class PaperService:
         engine.restore(orders, self.store.trades(acc, day))
         if book.engine:  # keep the last prices across a day change
             engine.books = dict(book.engine.books)
+        self._apply_rules(book.strategy_id, engine)
         book.engine, book.day = engine, today
         book.sources = {o["id"]: o.get("source") or "manual" for o in orders}
         book.order_levels = {r["order_id"]: r for r in self.store.order_levels(acc, day)}

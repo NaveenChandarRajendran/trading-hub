@@ -118,8 +118,10 @@ def strategy_live(paper, algo, st, options=None, toi=None, orb=None):
 
 
 def create_app(tracker, track=(), security_ids=None, paper=None, instruments=None, algo_mode=None, scalper=None, *, auth,
-               ui_dir=None, toi_mode=None, orb_mode=None):
-    """paper: optional paper_api.PaperService; its routes and feed are added when given.
+               ui_dir=None, toi_mode=None, orb_mode=None, telegram=None):
+    """telegram: {"token", "chat_id", "user"} starts the PAPER-only Telegram bot (ADR 0015; needs paper), or a
+    function (paper, strategies) -> bot with start() / stop() (tests). None: no bot.
+    paper: optional paper_api.PaperService; its routes and feed are added when given.
     algo_mode: "paper" | "signals" | "off" runs the OI breakout algo (needs paper; None = not created, as in tests).
     toi_mode: the same for the Trending OI Algo (toi_algo_service.py; Postgres only).
     orb_mode: the same for the ORB Algo (orb_service.py; Postgres only).
@@ -285,6 +287,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             except Exception as e:  # token missing/expired etc. - page can still register later
                 logging.getLogger("main").warning("could not auto-track %s: %s", sym, e)
 
+    bots = []  # the Telegram bot, once the strategies exist (below)
+
     @asynccontextmanager
     async def lifespan(_app):
         tracker.start()
@@ -305,7 +309,14 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             except Exception:
                 logging.getLogger("main").exception("options strategies could not be loaded")
             options.start()
+        for bot in bots:
+            try:
+                bot.start()
+            except Exception:
+                logging.getLogger("main").exception("Telegram bot not started; the backend runs on without it")
         yield
+        for bot in bots:
+            bot.stop()
         if scalper:
             scalper.stop()
         for svc in (algo, toi, orb):
@@ -492,6 +503,11 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
                              margin_multi=getattr(tracker.client, "margin_multi", None))
         strategies.options = options
         options_api.register(app, options, strategies)
+        if telegram:
+            bot = telegram(paper, strategies) if callable(telegram) else telegram_bot_for(telegram, paper, strategies, auth)
+            if bot:
+                bots.append(bot)
+                app.state.telegram = bot
         app.state.options = options
     if algo:
         algo_api.register(app, algo)
@@ -518,6 +534,30 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         scalper_api.register(app, scalper, strategies)
         app.state.scalper = scalper
     return app
+
+
+def telegram_config(env=os.environ):
+    """{"token", "chat_id", "user"} from TELEGRAM_BOT_TOKEN / TELEGRAM_ALLOWED_CHAT_ID / TELEGRAM_USER, or None (no bot)."""
+    token, chat = env.get("TELEGRAM_BOT_TOKEN", "").strip(), env.get("TELEGRAM_ALLOWED_CHAT_ID", "").strip()
+    if not token:
+        return None
+    if not chat.lstrip("-").isdigit():
+        logging.getLogger("main").warning("TELEGRAM_BOT_TOKEN is set but TELEGRAM_ALLOWED_CHAT_ID is missing or not a "
+                                          "number: the Telegram bot is off")
+        return None
+    return {"token": token, "chat_id": int(chat), "user": env.get("TELEGRAM_USER", "naveen").strip() or "naveen"}
+
+
+def telegram_bot_for(cfg, paper, strategies, auth):
+    """The PAPER-only Telegram bot (telegram_bot.py) trading into cfg["user"]'s "Telegram" strategy, or None."""
+    found = auth.store.user_by_name(Auth.norm(cfg["user"]))
+    if not found:
+        logging.getLogger("main").error("TELEGRAM_USER %r is not a Trading Hub user: the Telegram bot is off", cfg["user"])
+        return None
+    from telegram_bot import TelegramBot  # only imported when the bot is configured
+    from telegram_desk import Desk
+    user = found[0]
+    return TelegramBot(cfg["token"], cfg["chat_id"], lambda send: Desk(paper, strategies, user, send))
 
 
 ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")
@@ -576,7 +616,8 @@ def main():
     auth = Auth(AuthPgStore(store))
     logging.getLogger("main").info("Open http://%s:%s and log in (users: scripts/create_user.py)", a.host, a.port)
     uvicorn.run(create_app(tracker, track, paper=paper, algo_mode=algo_config.MODE, scalper=True, auth=auth,
-                           ui_dir=UI_DIR, toi_mode=toi_cfg.MODE, orb_mode=orb_cfg.MODE), host=a.host, port=a.port, log_level="info")
+                           ui_dir=UI_DIR, toi_mode=toi_cfg.MODE, orb_mode=orb_cfg.MODE, telegram=telegram_config()),
+                host=a.host, port=a.port, log_level="info")
 
 
 if __name__ == "__main__":

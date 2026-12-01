@@ -88,7 +88,38 @@ Landing page (`/`), at the top of the sidebar above Manual / Live. Run the backe
   feed. Trending OI is empty after midnight until the first snapshot (the tracker starts fresh each day).
   Backend refactor: `/api/quotes`, `/api/history` and `/api/trending-oi` bodies moved into shared helpers in `main.py`.
 
-## Strategy P&L diary — 1-Dec-2026 (`feature/strategy-pnl`; not merged yet)
+## Telegram paper-trading bot — 1-Dec-2026 (`feature/telegram-paper-trading`, ADR 0015; not merged yet)
+PAPER ONLY: trade from the phone into a manual strategy "Telegram" through the existing paper engine. It never places
+real orders: no Dhan order endpoint exists, and a guard test keeps the bot modules away from the Dhan client and HTTP
+libraries.
+- Commands:
+  - `/entry <NIFTY|BANKNIFTY> <CE|PE> <ATM|ATM±n|strike> [sl pts] [tgt pts] [lots n]` (defaults sl 20, tgt 40,
+    1 lot; nearest expiry; ATM = strike nearest spot; ATM+1 = one listed strike higher). It sends a preview with
+    LTP / bid / ask, qty, SL and target, plus [Confirm] [Cancel] buttons (60 s).
+  - `/exit [n]`, `/exitall`, `/pnl`, `/trades`, `/help`.
+- Fills:
+  - entry is a market BUY at the best ask;
+  - SL and target trigger on LTP and sell at the bid (target-on-LTP is a new opt-in engine rule, for this strategy
+    only);
+  - `/exit`, `/exitall` and EOD sell at the bid.
+- Rules: entries 09:15–15:20 on trading days, square-off 15:20, one open trade per contract.
+- Messages: exits show entry → exit, gross, charges and net. There's a 15:31 day summary and a one-time Dhan token
+  expiry alert.
+- Files:
+  - `backend/paper_trading.py` (pure: parsing, strikes, levels, texts);
+  - `telegram_desk.py` (commands against `PaperService`; fills → messages);
+  - `telegram_bot.py` (python-telegram-bot, long polling, allowed chat only, own thread);
+  - `PaperService.set_rules` and `PaperEngine(target_on_ltp)`;
+  - `main.telegram_config()`, and `create_app(telegram=...)` starts and stops the bot in the lifespan.
+- Tests: `test_telegram.py` (34 tests: parsing, the fixture chain, SL / target / EOD through the real engine, restart,
+  alerts, chat filter, paper-only guard).
+- Run: set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_ALLOWED_CHAT_ID` (and optionally `TELEGRAM_USER`) in
+  `backend/.env.local` (see `backend/.env.example`), `pip install -r requirements.txt`, then `python main.py`.
+  Without a token, the backend runs as before.
+- Limits: nothing is watched while the backend is down; without live ticks SL / target can't trigger; NIFTY and
+  BANKNIFTY only, option buying only.
+
+## Strategy P&L diary — 1-Dec-2026 (`feature/strategy-pnl`; merged into naveen-dev and live 1-Dec)
 Dhan-style Traders Diary per strategy: the **P&L tab** on a strategy page (`#/strategies/<id>/pnl`, also a "P&L" button
 on each card) and the **P&L diary** of all strategies (`#/strategies/all/pnl`, button on the Strategies home).
 - Views Weekly (Mon–Sun) / Monthly / Yearly (financial year Apr–Mar). Snapshot: net realised P&L, most profitable

@@ -1,6 +1,7 @@
 # Secrets: Dhan token, DB passwords. Never commit.
 .env
 .env.*
+!.env.example
 
 # Python
 __pycache__/
