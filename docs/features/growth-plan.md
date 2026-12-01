@@ -2,6 +2,27 @@
 
 Branch `feature/growth-plan` (from `naveen-dev`), plan approved 28-Oct-2026. ADR 0009 (how returns are measured).
 
+## Redesign (13-Nov-2026, branch `feature/growth-plan-ux`)
+- Routes: `#/growth-plan` (home), `/new` (the new-plan drawer over the home), `/:id` (plan detail), `/:id/edit`
+  (the drawer, filled in); anything else under `/growth-plan` goes back to the home.
+- Home: a card per saved plan (method summary, start capital, first-applied strategy chip + "+N" with every linked
+  strategy's status on hover, status pill, this month's "actual % of target %" bar, plan-vs-actual sparkline);
+  "+ New plan"; "Show archived" (greyed, read-only, Unarchive in their menu); empty state.
+- Drawer (right side, Radix Dialog wrapper): name, yearly target %, capital (₹1L / ₹5L / custom), start month, method,
+  the compounded / simple explainer from the entered target, a live 5-year preview with the end capital, optional
+  "Apply to strategy", inline validation (the backend's limits). The draft lives only in the drawer.
+- Detail: header with the strategy switcher (several linked strategies) and ⋯ Change strategy / Edit / Duplicate /
+  Archive / Delete (Delete asks in a dialog); tiles (this month, year to date over completed months, capital now,
+  status with its rule, needed per month with the catch-up explanation); Lightweight Charts plan vs actual (plan
+  dashed + shaded for future months, Months / Years, hover: plan, actual, gap); the month grid with a year picker;
+  the projection, collapsed (year rows open to months, +5 years up to 20, CSV).
+- Status rule (Naveen, 13-Nov): On track = |actual ÷ plan − 1| ≤ factor × this month's target rate; default factor
+  0.5 (1.81 %/month → ±0.905 %), per user in th_user_prefs "plans.onTrackFactor" (0.05–3), set from the Status tile.
+  Replaces the old fixed ±0.25 %. The Strategies Plan tab uses the same rule.
+- Backend: `GET/PUT /api/plans/settings`, `POST /api/plans/{id}/unarchive` (links ended by archiving stay ended),
+  `appliedTo` now in the order the strategies were applied. No table changes.
+- Money: `shared/money.ts`: tables ₹1,24,000 (whole rupees), tiles / cards ₹1.24 L / ₹1.05 Cr, percents 2 decimals.
+
 ## Planner (sidebar: Growth Plan)
 - Inputs: name, yearly target %, initial capital (₹1L / ₹5L / custom), start month, method.
 - Monthly target: **Compounded** (1 + Y)^(1/12) − 1 (24 % → 1.81 %, ends the year exactly on Y) or **Simple** Y ÷ 12

@@ -7,18 +7,21 @@ import { inr } from '../../shared/grid';
 import { Alert, EmptyState, Pill } from '../../shared/ui';
 import { planApi, type Plan, type TrackerData } from './logic/api';
 import { monthLabel } from './logic/plan';
-import { track, type TrackMonth, type TrackYear } from './logic/tracker';
+import { track, type TrackYear } from './logic/tracker';
+import { MonthBox } from './MonthGrid';
+import { usePlanFactor } from './usePlans';
 import './growth-plan.css';
 
 const rs = (v: number) => `₹${inr(2)(v)}`;
 const sp = (x: number, d = 2) => `${x >= 0 ? '+' : '−'}${Math.abs(x * 100).toFixed(d)}%`;
-const STANDING_TONE = { ahead: 'up', 'on track': 'accent', behind: 'down' } as const;
+const STANDING_TONE = { ahead: 'up', 'on track': 'neutral', behind: 'warn' } as const;
 
 export function PlanTracker({ strategyId }: { strategyId: number }) {
   const [data, setData] = useState<TrackerData | null>(null);
   const [error, setError] = useState('');
   const [version, setVersion] = useState(0);
   const [year, setYear] = useState<number | null>(null);
+  const { factor } = usePlanFactor();
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -30,7 +33,8 @@ export function PlanTracker({ strategyId }: { strategyId: number }) {
   const t = useMemo(() => (data?.plan && data.mapping ? track({
     initialCapital: data.mapping.initialCapital, yearlyPct: data.plan.yearlyPct, method: data.plan.method,
     startMonth: data.plan.startMonth, years: data.plan.years, days: data.days, flows: data.flows, today: data.today,
-  }) : null), [data]);
+    onTrackFactor: factor,
+  }) : null), [data, factor]);
 
   if (error) return <Alert kind="error">{error}</Alert>;
   if (!data) return <p className="muted">Loading the plan…</p>;
@@ -50,6 +54,7 @@ export function PlanTracker({ strategyId }: { strategyId: number }) {
           {plan.name} · {plan.yearlyPct}% a year {plan.method} ({sp(t.rate)} a month) · from {monthLabel(plan.startMonth)}
         </h3>
         <span className="gp-inline">
+          <Link className="btn ghost" to={`/growth-plan/${plan.id}`}>Open plan</Link>
           <ChangePlan strategyId={strategyId} current={plan.id} onDone={reload} />
           <button className="btn ghost" onClick={async () => {
             if (window.confirm('Remove the plan from this strategy? It stays in the history.')) {
@@ -100,41 +105,6 @@ function YearSummary({ y }: { y: TrackYear }) {
         </span>
       )}
     </>
-  );
-}
-
-function MonthBox({ m, y }: { m: TrackMonth; y: TrackYear }) {
-  const cu = m.when === 'current' ? y.catchUp : null;
-  return (
-    <div className={`pl-box ${m.tone}${m.when === 'current' ? ' current' : ''}`} tabIndex={0}
-      aria-label={`${monthLabel(m.month)}: ${m.pct == null ? 'not yet' : sp(m.pct)} of ${sp(m.rate)} target`}>
-      <span className="pl-m">{monthLabel(m.month)}</span>
-      <span className="pl-a num">{m.pct == null ? '–' : sp(m.pct)}</span>
-      <span className="pl-t">target {sp(m.rate)}</span>
-      <div className="pl-tip" role="tooltip">
-        <dl>
-          <dt>Actual</dt><dd className="num">{m.pct == null ? '–' : `${rs(m.net)} · ${sp(m.pct)}`}</dd>
-          <dt>Target</dt><dd className="num">{rs(m.target)} · {sp(m.rate)}</dd>
-          <dt>Start capital</dt><dd className="num">{rs(m.start)}</dd>
-          <dt>End capital</dt><dd className="num">{m.when === 'future' ? '–' : rs(m.end)}</dd>
-          <dt>Plan end</dt><dd className="num">{rs(m.planEnd)}</dd>
-          {m.flows !== 0 && <><dt>Cash flow</dt><dd className="num">{rs(m.flows)}</dd></>}
-        </dl>
-        {cu && (
-          <>
-            <dl>
-              <dt>Back on plan this month alone</dt><dd className="num">{sp(cu.thisMonth)}</dd>
-              <dt>Spread over {cu.monthsLeft} month{cu.monthsLeft > 1 ? 's' : ''}</dt><dd className="num">{sp(cu.spread)} / month</dd>
-            </dl>
-            <p>{cu.shortfall > 0
-              ? `You are ${(cu.shortfall * 100).toFixed(2)}% short of plan now. The needed % is more than that simple difference: `
-                + 'a loss shrinks the capital, so every later gain is earned on a smaller base, while the plan keeps compounding.'
-              : 'You are at or ahead of plan: the plan’s own monthly % is enough.'}</p>
-            <p><b>Catching up by taking more risk can make it worse.</b></p>
-          </>
-        )}
-      </div>
-    </div>
   );
 }
 

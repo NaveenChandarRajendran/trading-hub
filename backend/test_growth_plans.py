@@ -196,3 +196,35 @@ def test_links_now_and_before_and_delete(env):
     t2 = a.get(f"/api/strategies/{two['id']}/plan").json()
     assert t1["plan"] is None and t1["history"] == []  # its links went with it
     assert t2["plan"]["name"] == "Other" and t2["history"] == []
+
+
+# ---------- unarchive and the status setting (growth-plan-ux) ----------
+def test_unarchive_brings_the_plan_back_without_its_old_links(env):
+    a, b, *_ = env
+    st, p = strategy(a), plan(a)
+    a.post(f"/api/strategies/{st['id']}/plan", json={"planId": p["id"]})
+    a.post(f"/api/plans/{p['id']}/archive")
+    assert b.post(f"/api/plans/{p['id']}/unarchive").status_code == 404  # someone else's
+    r = a.post(f"/api/plans/{p['id']}/unarchive").json()["plan"]
+    assert r["archivedAt"] is None and r["appliedTo"] == [] and [s["id"] for s in r["usedBefore"]] == [st["id"]]
+    assert [x["id"] for x in a.get("/api/plans").json()["plans"]] == [p["id"]]
+    assert a.post(f"/api/strategies/{st['id']}/plan", json={"planId": p["id"]}).status_code == 200  # apply again
+
+
+def test_on_track_factor_is_per_user_and_checked(env):
+    a, b, *_ = env
+    assert a.get("/api/plans/settings").json() == {"onTrackFactor": 0.5}
+    assert a.put("/api/plans/settings", json={"onTrackFactor": 0.75}).json() == {"onTrackFactor": 0.75}
+    assert a.get("/api/plans/settings").json()["onTrackFactor"] == 0.75
+    assert b.get("/api/plans/settings").json()["onTrackFactor"] == 0.5
+    for bad in (0, 0.01, 4, "x"):
+        assert a.put("/api/plans/settings", json={"onTrackFactor": bad}).status_code in (400, 422), bad
+
+
+def test_applied_to_lists_strategies_in_the_order_they_were_applied(env):
+    a, *_ = env
+    p = plan(a)
+    sts = [strategy(a, name) for name in ("First", "Second", "Third")]
+    for st in sts:
+        a.post(f"/api/strategies/{st['id']}/plan", json={"planId": p["id"]})
+    assert [s["name"] for s in a.get(f"/api/plans/{p['id']}").json()["plan"]["appliedTo"]] == ["First", "Second", "Third"]

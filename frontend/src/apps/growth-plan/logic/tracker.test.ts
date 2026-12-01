@@ -79,10 +79,14 @@ describe('box colours at the edges', () => {
     expect(toneOf(-0.01, -0.0000001, rate, false)).toBe('loss');
     expect(toneOf(5000, 0.05, rate, true)).toBe('future');
   });
-  it('standing: ±0.25% of plan capital is on track', () => {
-    expect(standingOf(100250, 100000)).toBe('on track');
-    expect(standingOf(100260, 100000)).toBe('ahead');
-    expect(standingOf(99740, 100000)).toBe('behind');
+  it('standing: within ± half a month target of plan capital is on track (1.81 %/month → ±0.905 %)', () => {
+    const r = 0.0181;
+    expect(standingOf(100905, 100000, r)).toBe('on track'); // +0.905 %: on the edge
+    expect(standingOf(100906, 100000, r)).toBe('ahead'); // just outside
+    expect(standingOf(99095, 100000, r)).toBe('on track');
+    expect(standingOf(99094, 100000, r)).toBe('behind');
+    expect(standingOf(100500, 100000, r, 0.25)).toBe('ahead'); // the per-user factor: ±0.4525 %
+    expect(standingOf(100500, 100000, r, 1)).toBe('on track'); // ±1.81 %
   });
 });
 

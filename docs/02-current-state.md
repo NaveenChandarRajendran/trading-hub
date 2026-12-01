@@ -18,6 +18,12 @@ _Last updated: 2026-10-28 (users + login, step 1, on `feature/users-strategies`)
 | Trending OI (`trending-oi`) | backend `/api/trending-oi` | older styles; grid polish 2026-10-21 (see below) |
 | Index Components (`components`) | backend `/api/quotes`, `/api/history` | own `--cp-*` palette |
 
+## Growth Plan redesign — 13-Nov-2026 (`feature/growth-plan-ux`, not merged yet)
+Plans home with cards (status, this month, sparkline, +N linked strategies, Show archived), right-side new / edit
+drawer with a live preview, plan detail (tiles, plan vs actual chart, month grid, projection, ⋯ menu with Delete
+confirmation). Status rule: On track within ± half a month's target (per-user factor, th_user_prefs). Backend: plan
+settings + unarchive. Details: docs/features/growth-plan.md "Redesign".
+
 ## Growth Plan + Plan Tracker (branch `feature/growth-plan`, `docs/features/growth-plan.md`, ADR 0009)
 Built 28-Oct-2026. Planner page (sidebar, under Strategies): compounded / simple monthly target, year + month tables,
 +5 years up to 20, CopyValue, CSV, saved plans per user (`th_growth_plans`). Apply a plan to a strategy (one active per
