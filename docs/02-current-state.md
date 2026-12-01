@@ -82,6 +82,24 @@ Landing page (`/`), at the top of the sidebar above Manual / Live. Run the backe
   feed. Trending OI is empty after midnight until the first snapshot (the tracker starts fresh each day).
   Backend refactor: `/api/quotes`, `/api/history` and `/api/trending-oi` bodies moved into shared helpers in `main.py`.
 
+## Strategy P&L diary — 1-Dec-2026 (`feature/strategy-pnl`; not merged yet)
+Dhan-style Traders Diary per strategy: the **P&L tab** on a strategy page (`#/strategies/<id>/pnl`, also a "P&L" button
+on each card) and the **P&L diary** of all strategies (`#/strategies/all/pnl`, button on the Strategies home).
+- Views Weekly (Mon–Sun) / Monthly / Yearly (financial year Apr–Mar). Snapshot: net realised P&L, most profitable
+  day in the period and of all time, trading days (weekdays not NSE holidays, up to today), traded on, in-profit
+  days, longest winning streak, current streak (+wins / −losses ending on the latest traded day).
+- Monthly: four month calendars at a time (Apr–Jul, Aug–Nov, Dec–Mar as on Dhan), day boxes shaded by net in four
+  steps of the biggest day of that month, month totals, "profitable days x/y". Weekly: seven day tiles. Yearly:
+  twelve month tiles (click opens the month). Click a day to filter the summary and trades to it.
+- Summary: overall (gross) P&L, net P&L, total trades, charges, brokerage. Trades: list or grid of day cards.
+- **Realised only.** Manual / algo: day gross = `day_summary` realised, charges and brokerage from the fills,
+  trades = closed round trips (open ones listed, greyed). Options: realised booked by each `op_fills` row, trades =
+  fills that booked P&L. Net = gross − charges. All capital periods (pt_accounts) of a strategy are added up.
+- Backend `strategy_pnl.py` (pure) + `GET /api/strategies/{id|all}/pnl` (all days) and
+  `/pnl/trades?from=&to=` (≤ 400 days) in `paper_api.py`; owner only (404). Frontend `apps/strategies/PnlDiary.tsx`,
+  maths `logic/diary.ts` (tests). Needs a backend restart once merged.
+- Limits: no CSV export yet; the diary reads every fill of a strategy on each load (fine at paper-trading volumes).
+
 ## Strategy Builder: create-a-strategy UX — 13-Nov-2026 (`feature/builder-ux`, ADR 0014; not merged yet)
 Start screen (template / option chain / draft or portfolio), template gallery with thumbnails and tags, guided flow
 Choose → Adjust → Review with checks A–F (+G) and GO / SKIP, Naveen's rules (IC A 95 %, IC B 90 %, IC Monthly Delta),

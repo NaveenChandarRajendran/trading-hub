@@ -10,6 +10,7 @@ import { KIND_INFO, strategyApi, type Strategy, type StrategyNumbers } from '../
 import { Alert, EmptyState, Pill, Segmented } from '../../shared/ui';
 import { rupees, signedRupees, toneOf } from '../paper-trade/format';
 import { cards, type Card, type CardSort } from './logic/cards';
+import { PnlDiary } from './PnlDiary';
 import { StrategyView } from './StrategyView';
 import '../../shared/strategy/strategy.css';
 import './strategies.css';
@@ -40,8 +41,26 @@ const algoPage = (name: string) => {
 };
 
 export default function StrategiesApp() {
-  const m = useLocation().pathname.match(/^\/strategies\/(\d+)/);
-  return m ? <StrategyView key={m[1]} id={Number(m[1])} /> : <StrategiesHome />;
+  const path = useLocation().pathname;
+  if (/^\/strategies\/all\/pnl/.test(path)) return <AllPnl />;
+  const m = path.match(/^\/strategies\/(\d+)(\/pnl)?/);
+  return m ? <StrategyView key={m[1]} id={Number(m[1])} tab={m[2] ? 'pnl' : 'plan'} /> : <StrategiesHome />;
+}
+
+/** Every strategy of the user added up, day by day (#/strategies/all/pnl). */
+function AllPnl() {
+  return (
+    <div className="ds sts">
+      <section className="card sts-view-head">
+        <div className="sts-view-id">
+          <Link to="/strategies" className="sts-back">← All strategies</Link>
+          <div className="sts-title-row"><span className="sts-title">P&amp;L diary · all strategies</span></div>
+          <p className="muted sts-small">Realised P&amp;L of every strategy you own (manual, algo and options), day by day.</p>
+        </div>
+      </section>
+      <section className="card"><PnlDiary scope="all" /></section>
+    </div>
+  );
 }
 
 function StrategiesHome() {
@@ -80,6 +99,7 @@ function StrategiesHome() {
           <div className="field">Sort<Segmented label="Sort" options={SORTS} value={sort} onChange={setSort} /></div>
           <div className="field">Layout<Segmented label="Layout" options={LAYOUTS} value={layout} onChange={setLayout} /></div>
           <div className="toolbar-end">
+            <Link className="btn ghost" to="/strategies/all/pnl" title="Day-by-day realised P&L of all your strategies">P&amp;L diary</Link>
             <button className="btn primary" onClick={() => setCreating((c) => !c)} aria-expanded={creating}>+ New strategy</button>
           </div>
         </div>
@@ -144,6 +164,7 @@ function StrategyCard({ c, onChanged }: { c: Card; onChanged: () => void }) {
       <div className="sts-card-foot">
         <span className="muted">{n?.open ?? 0} open · capital {rupees(c.capital, 0)}</span>
         <span className="sts-card-actions">
+          <Link className="btn ghost" to={`/strategies/${c.id}/pnl`} title="Day-by-day realised P&L">P&amp;L</Link>
           {c.kind === 'options' && !c.archivedAt && <Link className="btn ghost" to="/strategy-builder" title="Open the Strategy Builder (paper trade, positions)">Builder</Link>}
           {c.kind === 'algo' ? <Link className="btn ghost" to={algoPage(c.name)}>Algo page</Link>
             : <button className="btn ghost" disabled={arch.busy} onClick={arch.run}>{c.archivedAt ? 'Unarchive' : 'Archive'}</button>}

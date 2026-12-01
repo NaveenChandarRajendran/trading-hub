@@ -1,0 +1,84 @@
+/* P&L diary (PnlDiary). Layout only; colours and sizes are tokens (day shades = the shared --heat-* scale). */
+.ds .pd { display: flex; flex-direction: column; gap: var(--sp-4); margin-top: var(--sp-3); }
+.ds .pd > .card { margin: 0; }
+.ds .pd-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--sp-2) var(--sp-4); }
+.ds .pd-nav { display: inline-flex; align-items: center; gap: var(--sp-2); }
+.ds .pd-period { min-width: 12ch; text-align: center; font-size: var(--fs-md); }
+.ds .pd-h { margin: 0 0 var(--sp-3); }
+.ds .pd-small { font-size: var(--fs-xs); }
+.ds .pd-big { display: block; font-size: var(--fs-xl); font-weight: 600; }
+
+/* snapshot */
+.ds .pd-snap-top { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--sp-3) var(--sp-5); }
+.ds .pd-snap-top > div { display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.ds .pd-snap-row, .ds .pd-sum { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: var(--sp-3);
+  margin: var(--sp-4) 0 0; padding-top: var(--sp-3); border-top: 1px solid var(--border); }
+.ds .pd-sum { margin: 0; padding: 0; border: 0; }
+.ds .pd-snap-row dt, .ds .pd-sum dt { font-size: var(--fs-sm); color: var(--text-3); }
+.ds .pd-snap-row dd, .ds .pd-sum dd { margin: 2px 0 0; font-size: var(--fs-lg); font-weight: 600; }
+
+/* month calendars: four at a time */
+.ds .pd-cal-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); flex-wrap: wrap; }
+.ds .pd-cal-head .pd-h { margin: 0; }
+.ds .pd-months { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: var(--sp-5); margin-top: var(--sp-3); }
+.ds .pd-month { display: flex; flex-direction: column; align-items: center; gap: var(--sp-2); }
+.ds .pd-month-chip { border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); border-radius: 999px;
+  padding: 2px var(--sp-3); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
+.ds .pd-month-chip.on { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.ds .pd-grid { display: grid; grid-template-columns: repeat(7, 22px); gap: 4px; }
+.ds .pd-day { width: 22px; height: 22px; padding: 0; border: 1px solid transparent; border-radius: var(--r-sm); font: inherit;
+  font-size: var(--fs-xs); color: var(--text-3); cursor: pointer; background: var(--heat-empty); }
+.ds .pd-day:disabled { cursor: default; }
+.ds .pd-day.on, .ds .pd-wday.on { outline: 2px solid var(--accent); outline-offset: 1px; }
+.ds .pd-day:focus-visible, .ds .pd-wday:focus-visible { box-shadow: var(--focus-ring); }
+.ds .pd-month-total { font-size: var(--fs-md); font-weight: 600; }
+.ds .pd-foot { margin: var(--sp-4) 0 0; font-size: var(--fs-sm); color: var(--text-2); text-align: center; }
+.ds .pd-legend { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-1) var(--sp-2);
+  margin-top: var(--sp-3); font-size: var(--fs-xs); color: var(--text-3); }
+.ds .pd-legend i { display: inline-block; width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--border); }
+
+/* shades: boxes and legend */
+.ds .s-none { background: var(--heat-empty); }
+.ds .s-off, .ds .s-future { background: transparent; border-color: var(--border); }
+.ds .s-future { opacity: .45; }
+.ds .s-flat { background: var(--surface-2); border-color: var(--border-strong); }
+.ds .s-up-1 { background: var(--heat-up-1); } .ds .s-up-2 { background: var(--heat-up-2); }
+.ds .s-up-3 { background: var(--heat-up-3); } .ds .s-up-4 { background: var(--heat-up-4); }
+.ds .s-down-1 { background: var(--heat-down-1); } .ds .s-down-2 { background: var(--heat-down-2); }
+.ds .s-down-3 { background: var(--heat-down-3); } .ds .s-down-4 { background: var(--heat-down-4); }
+.ds .pd-day.s-up-3, .ds .pd-day.s-up-4, .ds .pd-day.s-down-3, .ds .pd-day.s-down-4 { color: var(--on-accent); }
+
+/* week: seven day tiles */
+.ds .pd-week { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--sp-2); }
+.ds .pd-wday { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--sp-2); min-width: 0;
+  border: 1px solid var(--border); border-radius: var(--r-md); font: inherit; font-size: var(--fs-sm); color: var(--text); cursor: pointer; text-align: left; }
+.ds .pd-wday.s-none { background: var(--surface); }
+.ds .pd-wday[class*='s-up-'], .ds .pd-wday[class*='s-down-'] { color: var(--text); }
+.ds .pd-wday[class*='s-up-'] { background: var(--up-soft); border-color: var(--up); }
+.ds .pd-wday[class*='s-down-'] { background: var(--down-soft); border-color: var(--down); }
+.ds .pd-wday:disabled { cursor: default; }
+
+/* year: twelve month tiles */
+.ds .pd-year { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--sp-2); }
+.ds .pd-ymonth { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border); border-radius: var(--r-md); background: var(--surface); font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.ds .pd-ymonth.up { background: var(--up-soft); border-color: var(--up); }
+.ds .pd-ymonth.down { background: var(--down-soft); border-color: var(--down); }
+.ds .pd-ymonth:disabled { cursor: default; opacity: .55; }
+.ds .pd-ymonth b { font-size: var(--fs-lg); }
+
+/* trades */
+.ds .pd-layout { margin-left: auto; }
+.ds .pd-scroll { overflow-x: auto; }
+.ds .pd-table td, .ds .pd-table th { white-space: nowrap; }
+.ds .pd-open td { color: var(--text-3); }
+.ds .pd-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--sp-3); }
+.ds .pd-daycard { border: 1px solid var(--border); border-radius: var(--r-md); padding: var(--sp-3); display: flex; flex-direction: column; gap: var(--sp-1); }
+.ds .pd-daycard-head { display: flex; justify-content: space-between; padding-bottom: var(--sp-1); border-bottom: 1px solid var(--border); }
+.ds .pd-daycard-row { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: var(--fs-sm); }
+
+@media (max-width: 720px) {
+  .ds .pd-week { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.ds table.t th.pd-txt, .ds table.t td.pd-txt { text-align: left; }
+.ds .pd-table td.pd-txt { white-space: normal; min-width: 12ch; }

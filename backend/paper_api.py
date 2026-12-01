@@ -28,6 +28,7 @@ The backend always keeps open positions and pending orders subscribed, whatever 
 import asyncio
 import json
 import logging
+from collections import defaultdict
 import threading
 from datetime import date as Date
 from datetime import datetime, time, timedelta
@@ -853,6 +854,50 @@ def register(app, svc, strategies):
         accounts = strategy_accounts(svc, strategies, request, strategy)
         return {"meta": {**svc.meta(), "from": start, "to": to_day, "holidays": holidays, "strategy": strategy or ""},
                 "rows": svc.pnl(accounts, start, to_day)}
+
+    # ---------- the P&L diary of a strategy / all strategies (strategy_pnl.py; Strategies page P&L tab) ----------
+    def diary_sources(request, sid):
+        """[(strategy, [account ids])] for ?sid = <id> | all (the signed-in user's only; someone else's: 404)."""
+        if str(sid).lower() == "all":
+            sts = strategies.store.strategies(request.state.user.id)
+        else:
+            sts = [resolve(strategies, request, sid, manual=False)]
+        accounts = svc.store.accounts()
+        return [(st, [a["id"] for a in accounts if a.get("strategy_id") == st["id"]]) for st in sts]
+
+    @app.get("/api/strategies/{sid}/pnl")
+    def strategy_pnl(sid: str, request: Request):
+        from strategy_pnl import merge, options_days, paper_days
+        parts = []
+        for st, accs in diary_sources(request, sid):
+            for acc in accs:
+                if st["kind"] == "options":
+                    parts.append(options_days(svc.store.options_fills(acc)))
+                else:
+                    parts.append(paper_days(svc.store.day_summary(acc, "2000-01-01", "2999-12-31"),
+                                            svc.store.trades_between(acc, "2000-01-01", "2999-12-31")))
+        one = None if str(sid).lower() == "all" else diary_sources(request, sid)[0][0]
+        return {"strategy": "all" if one is None else {"id": one["id"], "name": one["name"], "kind": one["kind"]},
+                "today": svc.clock().date().isoformat(), "holidays": sorted(svc.holidays), "rows": merge(*parts)}
+
+    @app.get("/api/strategies/{sid}/pnl/trades")
+    def strategy_pnl_trades(sid: str, request: Request, from_day: str = Query("", alias="from"), to: str = ""):
+        from strategy_pnl import options_trades, paper_trades
+        start, end = _day(from_day, "from"), _day(to, "to")
+        if not start or not end or start > end:
+            raise HTTPException(400, "from and to (YYYY-MM-DD, from <= to) are needed")
+        if (Date.fromisoformat(end) - Date.fromisoformat(start)).days > 400:
+            raise HTTPException(400, "at most 400 days at a time")
+        days = defaultdict(list)
+        for st, accs in diary_sources(request, sid):
+            for acc in accs:
+                if st["kind"] == "options":
+                    got = {d: t for d, t in options_trades(svc.store.options_fills(acc)).items() if start <= d <= end}
+                else:
+                    got = paper_trades([svc._with_instrument(t) for t in svc.store.trades_between(acc, start, end)])
+                for d, ts in got.items():
+                    days[d] += [{**t, "strategy": st["name"]} for t in ts]
+        return {"from": start, "to": end, "days": [{"date": d, "trades": days[d]} for d in sorted(days, reverse=True)]}
 
     @app.get("/api/paper/chain")
     def chain(symbol: str = "NIFTY", expiry: str = ""):
