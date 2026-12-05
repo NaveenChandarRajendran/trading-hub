@@ -57,7 +57,10 @@
 .ds .stat-value { font-size: var(--fs-xl); font-weight: 600; font-variant-numeric: tabular-nums; }
 .ds .stat-delta { font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
 
-.ds .status { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
+.ds .status { display: inline-block; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
+/* the dot sits on the middle of the letters (baseline + half the x-height), whatever the font and zoom: centring it
+   on the line box put it low where a font's descender space is large (Windows fallback fonts, browser zoom) */
+.ds .status > .dot { display: inline-block; vertical-align: middle; margin-right: var(--sp-2); }
 .ds .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--text-3); }
 .ds .dot.live { background: var(--up); box-shadow: 0 0 0 3px var(--up-soft); }
 .ds .dot.stale { background: var(--warn); box-shadow: 0 0 0 3px var(--warn-soft); }
