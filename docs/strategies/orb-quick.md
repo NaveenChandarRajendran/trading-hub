@@ -76,7 +76,7 @@ lots. Code: `backend/orb_quick_logic.py` (rules, pure), `backend/orb_quick_servi
 - A heartbeat every 15 min includes the open trade's current premium and P&L.
 - Messages name the trade once: the log's setup column shows the trade type, so the message text doesn't repeat it.
 
-## Decided by default (tell Naveen if any should change)
+## Confirmed by Naveen (6-Dec-2026; first taken as defaults)
 - A breakout that is **skipped or missed ends the day**. Trade 2 exists only after trade 1 was taken and hit its stop.
 - A **skipped or missed reversal** ends the day too.
 - Trade 1 closed by **15:25 or the kill switch** (not by its stop) → no trade 2.

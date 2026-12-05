@@ -50,8 +50,8 @@ A second, separate ORB paper algo on NIFTY. The ORB Algo's rules, config and res
   - `algos/orb-quick/Overview.test.tsx`.
 - Limits:
   - without live option ticks the premium target and stop can't trigger (15:25 still squares off);
-  - the defaults "a skipped or missed breakout ends the day" and "a breakout closed by 15:25 or the kill switch arms
-    no reversal" are to be confirmed with Naveen.
+  - confirmed by Naveen (6-Dec): a skipped or missed breakout ends the day; a breakout closed by 15:25 or the kill
+    switch arms no reversal.
 
 ## Growth Plan redesign — 13-Nov-2026 (`feature/growth-plan-ux`, not merged yet)
 Plans home with cards (status, this month, sparkline, +N linked strategies, Show archived), right-side new / edit

@@ -33,6 +33,6 @@ and 1 ITM (docs/strategies/orb-quick.md). The ORB Algo's rules, config and resul
 - Two ORB algos run side by side on the same NIFTY feed. Each has its own account, P&L, reports and settings.
 - Without live option ticks (feed down, token expired), the premium target and stop can't trigger. The 15:25
   square-off by the account's engine still runs.
-- Decisions taken by default (listed in the spec, to confirm with Naveen):
+- Confirmed by Naveen (6-Dec-2026):
   - a skipped or missed breakout ends the day;
   - a breakout closed by 15:25 or the kill switch arms no reversal.
