@@ -13,7 +13,8 @@ export interface ClosedTrade extends Omit<OpenTrade, 'ltp' | 'pnl' | 'pointsNow'
   exitAt: string; exitSpot: number | null; exitPrice: number | null; exitReason: string; points: number | null; pnl: number | null; charges: number | null }
 export interface OrbOverview {
   asOf: string; spot: number | null; expiry: string | null; dayOpen: number | null; mode: string; stale: boolean; tokenExpired: boolean;
-  ors: Record<'5' | '30' | '60', OpeningRange>; setups: SetupState[]; open: OpenTrade[]; closed: ClosedTrade[]; trades: number;
+  // ors is {} and setups [] on a day with no ORB session (weekend, holiday, before the algo starts the day)
+  ors: Partial<Record<'5' | '30' | '60', OpeningRange>>; setups: SetupState[]; open: OpenTrade[]; closed: ClosedTrade[]; trades: number;
   settings: { orSizePct: number; entryBefore: string; retestWithinMin: number; squareOff: string; lots: number; dayLossStopPct: number };
   funds: { dayPnl: number } | null;
 }

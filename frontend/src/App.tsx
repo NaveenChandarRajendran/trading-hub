@@ -7,6 +7,7 @@ import { useSession } from './shared/auth/AuthGate';
 import { loadClosed, saveClosed } from './shared/sidebarGroups';
 import { strategyApi } from './shared/strategy/api';
 import { useTheme } from './shared/theme';
+import { ErrorBoundary } from './shared/ui/ErrorBoundary';
 
 /** Apps only some users see: the algos belong to the owner of their strategies (naveen). */
 const OWNER_ONLY = new Set(['algos']);
@@ -91,7 +92,8 @@ export default function App() {
                 <Route key={from} path={`${from}/*`} element={<Navigate to={to} replace />} />
               ))}
               {visible.map((a) => (
-                <Route key={a.id} path={`${a.path}/*`} element={<a.component />} />
+                <Route key={a.id} path={`${a.path}/*`}
+                  element={<ErrorBoundary key={pathname} name={a.name}><a.component /></ErrorBoundary>} />
               ))}
             </Routes>
           </Suspense>

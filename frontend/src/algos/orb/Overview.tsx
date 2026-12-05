@@ -17,10 +17,21 @@ export default function OrbOverviewPanel() {
   const r = useLoad((sig) => hubApi.overview<OrbOverview>('orb', sig), [], 5000);
   const d = r.data;
   if (!d) return r.error ? <Alert kind="error">{r.error}</Alert> : <EmptyState>Loading the algo…</EmptyState>;
+  return <OrbOverviewView d={d} />;
+}
+
+/** The panel for one overview response. On a day with no ORB session (weekend, holiday, before the algo starts the
+ * day) the backend sends no opening ranges or setups: the panel says so instead of reading them. */
+export function OrbOverviewView({ d }: { d: OrbOverview }) {
   const s = d.settings;
-  const closedPts = d.closed.reduce((n, t) => n + (t.points ?? 0), 0);
+  const closed = d.closed ?? [];
+  const setups = d.setups ?? [];
+  const open = d.open ?? [];
+  const noSession = !d.ors || !Object.keys(d.ors).length;
+  const closedPts = closed.reduce((n, t) => n + (t.points ?? 0), 0);
   return (
     <div className="ds algo orb">
+      {noSession && <Alert kind="info">No ORB session today. Opening ranges and setups start at 09:15 on a trading day.</Alert>}
       {d.tokenExpired && <Alert kind="error">Dhan token expired: no live data, no new entries.</Alert>}
       {d.stale && <Alert kind="warn">Live feed stale: no new entries until NIFTY ticks return.</Alert>}
       <div className="stats">
@@ -34,7 +45,15 @@ export default function OrbOverviewPanel() {
         <div className="card-head"><h3 className="card-title">Opening ranges</h3><span className="muted">size = high − low, % of the day's open</span></div>
         <div className="orb-ors">
           {(['5', '30', '60'] as const).map((k) => {
-            const o = d.ors[k];
+            const o = d.ors?.[k];
+            if (!o) {
+              return (
+                <div key={k} className="orb-or">
+                  <div className="orb-or-head"><b>{k}m OR</b><span className="muted">{orWindow(Number(k))}</span></div>
+                  <span className="muted orb-filter">No range today.</span>
+                </div>
+              );
+            }
             const f = orFilter(o.minutes, o.sizePct, s.orSizePct);
             return (
               <div key={k} className="orb-or">
@@ -58,7 +77,8 @@ export default function OrbOverviewPanel() {
           <table className="t algos-table">
             <thead><tr><th>Setup</th><th>OR</th><th>State</th><th>Why</th></tr></thead>
             <tbody>
-              {d.setups.map((x) => (
+              {!setups.length && <tr><td colSpan={4} className="muted">No setups today.</td></tr>}
+              {setups.map((x) => (
                 <tr key={x.key}>
                   <td><b>{x.name}</b></td><td>{x.orMin}m</td>
                   <td><Pill tone={STATUS_TONE[x.status] ?? 'neutral'}>{x.status === 'filtered' ? 'filtered out' : x.status}</Pill></td>
@@ -72,13 +92,13 @@ export default function OrbOverviewPanel() {
 
       <section className="card">
         <div className="card-head"><h3 className="card-title">Open positions</h3></div>
-        {!d.open.length ? <EmptyState>No open position.</EmptyState> : (
+        {!open.length ? <EmptyState>No open position.</EmptyState> : (
           <div className="algos-scroll">
             <table className="t algos-table">
               <thead><tr><th>Setup</th><th>Option</th><th className="num">Lots</th><th className="num">Entry</th><th className="num">LTP</th>
                 <th className="num">P&amp;L</th><th className="num">Spot in</th><th className="num">Spot pts now</th><th>Stop (1-min close)</th></tr></thead>
               <tbody>
-                {d.open.map((o) => (
+                {open.map((o) => (
                   <tr key={o.setup}>
                     <td>{o.name}</td><td><Pill tone={o.side === 'CE' ? 'up' : 'down'}>{o.side}</Pill> NIFTY {o.strike == null ? '–' : inr(0)(o.strike)}</td>
                     <td className="num">{o.lots}</td><td className="num">{o.entryAt} @ {px(o.entryPrice)}</td><td className="num">{px(o.ltp)}</td>
