@@ -1,0 +1,278 @@
+"""
+orb_quick_logic.py - ORB Quick's rules (docs/strategies/orb-quick.md), pure: no I/O, no clock, no orders. PAPER ONLY.
+
+orb_quick_service.py feeds it closed NIFTY 1-minute candles (on_minute), the open option's ticks (on_tick) and the
+15:25 time (square_off); it returns events (the decision log) and actions (enter / exit), which the service turns into
+paper orders and answers with on_filled / on_entry_failed / on_exited / on_exit_failed.
+
+One opening range (OR, orMinutes = 15: 09:15-09:29, locked by the 09:29 candle; 09:30 is the first signal candle).
+  breakout   the first close above the OR high -> buy CE (below the low -> buy PE)
+  reversal   only after the breakout's STOP: the first candle closing back inside the OR (low <= close <= high; the
+             candle during which the stop hit counts) -> buy the opposite side
+Exits on the option premium, every tick: target = entry + targetPts, stop = entry - stopPts. At squareOff (15:25)
+everything is sold. At most maxTrades (2) a day; a target, 15:25 or kill-switch exit of the breakout ends the day.
+
+state (JSON, saved after every change):
+  day, dayOpen, lastMinute (epoch start of the newest candle evaluated), trades, halted (kill switch),
+  or {minutes, high, low, done},
+  slots {breakout | reversal: {key, name, status: waiting | armed | in trade | done | skipped | off, reason}},
+  stoppedAt (epoch of the breakout's stop: the reversal's candle must close after it), firstSide (CE | PE),
+  open: trade | None, closed [trade]
+  trade: {trade, name, side, strike, securityId, option, lots, qty, entryAt, entrySpot, entryPrice, target, stop, best,
+          exitAt, exitSpot, exitPrice, exitReason (target | stop | 15:25 | kill switch | ...), exitWhy, premiumPts,
+          points (spot: CE exit - entry, PE entry - exit), pnl (gross), charges, net}
+"""
+from datetime import datetime, timedelta
+
+from orb_quick_config import TRADES
+from store import IST
+
+OPEN_MIN = 9 * 60 + 15
+
+
+def fmt(x):
+    if x is None:
+        return "–"
+    return f"{x:,.2f}".rstrip("0").rstrip(".")
+
+
+def event(kind, message, trade="", side=None):
+    return {"type": "event", "kind": kind, "message": message, "data": {"setup": trade, "side": side}}
+
+
+def action(do, **kw):
+    return {"type": "action", "do": do, **kw}
+
+
+def cap(text):
+    """A log line starts with a capital: "the 09:31 candle ..." -> "The 09:31 candle ..."."""
+    return text[:1].upper() + text[1:]
+
+
+def lots_text(n):
+    return f"{n} lot{'s' if n != 1 else ''}"
+
+
+def new_state(day, s):
+    n = s["orMinutes"]
+    end = OPEN_MIN + n - 1
+    return {"day": day, "dayOpen": None, "lastMinute": 0, "trades": 0, "halted": False,
+            "or": {"minutes": n, "high": None, "low": None, "done": False},
+            "slots": {"breakout": {"key": "breakout", "name": TRADES["breakout"], "status": "waiting",
+                                   "reason": f"{n}-minute OR forming (09:15–{end // 60:02d}:{end % 60:02d})"},
+                      "reversal": {"key": "reversal", "name": TRADES["reversal"], "status": "waiting",
+                                   "reason": "only after the breakout's stop"}},
+            "stoppedAt": None, "firstSide": None, "open": None, "closed": []}
+
+
+def minute_of(epoch_start):
+    """Minutes since 09:15 of a candle start, and its IST datetime."""
+    t = datetime.fromtimestamp(epoch_start, IST)
+    return t.hour * 60 + t.minute - OPEN_MIN, t
+
+
+def strike_for(strikes, spot, side, offset):
+    """(ATM, the strike `offset` strikes in the money: CE below ATM, PE above) or (ATM, None) off the list.
+    ATM = the strike nearest spot (a tie goes to the lower strike)."""
+    ks = sorted(float(k) for k in strikes)
+    if not ks:
+        return None, None
+    atm = min(ks, key=lambda k: (abs(k - spot), k))
+    j = ks.index(atm) + (-offset if side == "CE" else offset)
+    return atm, (ks[j] if 0 <= j < len(ks) else None)
+
+
+def opposite(side):
+    return "PE" if side == "CE" else "CE"
+
+
+def _end_day(state, why, out=None, kind="info"):
+    """Every slot that can still trade is done for the day."""
+    for sl in state["slots"].values():
+        if sl["status"] in ("waiting", "armed"):
+            sl["status"], sl["reason"] = "done", why
+    if out is not None:
+        out.append(event(kind, f"Done for the day: {why}"))
+
+
+# ---------------------------------------------------------------- candles
+def on_minute(state, c, s, ctx):
+    """A closed 1-minute NIFTY candle {time (start, epoch), open, high, low, close}.
+    ctx: {live: entries allowed (False while catching up), stale, dayPnl, capital}. Returns events and actions."""
+    out = []
+    mins, start = minute_of(c["time"])
+    if mins < 0 or c["time"] <= state.get("lastMinute", 0):
+        return out
+    state["lastMinute"] = c["time"]
+    if state["dayOpen"] is None:
+        state["dayOpen"] = c["open"]
+        out.append(event("info", f"Day's open {fmt(c['open'])} (the {start:%H:%M} candle)"))
+    o = state["or"]
+    if not o["done"]:
+        o["minutes"] = n = s["orMinutes"]  # a Settings change applies while the OR is still forming
+        if mins < n:
+            o["high"] = c["high"] if o["high"] is None else max(o["high"], c["high"])
+            o["low"] = c["low"] if o["low"] is None else min(o["low"], c["low"])
+        if mins >= n - 1 and o["high"] is not None:
+            o["done"] = True
+            out.append(event("or", f"{n}m OR locked with the {start:%H:%M} candle: high {fmt(o['high'])}, low {fmt(o['low'])}, "
+                                   f"size {fmt(o['high'] - o['low'])} pts"))
+            b = state["slots"]["breakout"]
+            if b["status"] == "waiting":
+                b["status"], b["reason"] = "armed", f"watching for a close above {fmt(o['high'])} (CE) or below {fmt(o['low'])} (PE)"
+                out.append(event("signal", f"Armed: {b['reason']}", "breakout"))
+    if not o["done"] or mins < o["minutes"]:  # the candle that locks the OR is not a signal candle
+        return out
+    close, hm, hi, lo = c["close"], start.strftime("%H:%M"), o["high"], o["low"]
+    b, r = state["slots"]["breakout"], state["slots"]["reversal"]
+    if b["status"] == "armed" and state["open"] is None:
+        if close > hi or close < lo:
+            side = "CE" if close > hi else "PE"
+            why = (f"the {hm} candle closed {fmt(close)} {'above the OR high' if side == 'CE' else 'below the OR low'} "
+                   f"{fmt(hi if side == 'CE' else lo)}")
+            out += _enter(state, "breakout", side, why, c, start, s, ctx)
+    elif r["status"] == "armed" and state["open"] is None:
+        end_epoch = c["time"] + 60
+        if state.get("stoppedAt") is not None and end_epoch <= state["stoppedAt"]:
+            return out  # closed before the breakout's stop: not the reversal candle
+        if lo <= close <= hi:
+            side = opposite(state["firstSide"])
+            why = f"the {hm} candle closed {fmt(close)} back inside the OR ({fmt(lo)}–{fmt(hi)}) after the breakout's stop"
+            out += _enter(state, "reversal", side, why, c, start, s, ctx)
+    return out
+
+
+def _enter(state, key, side, why, c, start, s, ctx):
+    sl = state["slots"][key]
+    hm = start.strftime("%H:%M")
+    loss_cap = ctx.get("capital", 0) * s["dayLossStopPct"] / 100
+    skip = None
+    if state["trades"] >= s["maxTrades"]:
+        skip = f"skipped: the {s['maxTrades']}-trade limit for the day is reached"
+    elif not ctx.get("live", True):
+        skip = f"missed: the algo was not running at {hm} (caught up from history, not traded)"
+    elif state.get("halted"):
+        skip = "skipped: stopped by the kill switch"
+    elif ctx.get("stale"):
+        skip = "skipped: the live feed is stale"
+    elif loss_cap and (ctx.get("dayPnl") or 0) <= -loss_cap:
+        skip = f"skipped: day loss {fmt(ctx.get('dayPnl'))} reached {s['dayLossStopPct']:g}% of capital"
+    if skip:
+        sl["status"], sl["reason"] = "skipped", f"{why}; {skip}"
+        out = [event("skip", cap(f"{why} -> buy {side}; {skip}"), key, side)]
+        _end_day(state, f"the {sl['name'].lower()} was not taken", out)
+        return out
+    end = start + timedelta(minutes=1)
+    sl["status"], sl["reason"] = "in trade", why
+    if key == "breakout":
+        state["firstSide"] = side
+    state["open"] = {"trade": key, "name": sl["name"], "side": side, "lots": s["lots"], "pending": True,
+                     "entryAt": end.strftime("%H:%M"), "entrySpot": c["close"], "targetPts": s["targetPts"], "stopPts": s["stopPts"]}
+    state["trades"] += 1
+    off = s["strikeOffset"]
+    return [event("entry", cap(f"{why} -> buy {side} {lots_text(s['lots'])} ({f'{off} ITM' if off else 'ATM'}); "
+                               f"target premium +{fmt(s['targetPts'])}, stop −{fmt(s['stopPts'])}"), key, side),
+            action("enter", trade=key, side=side, lots=s["lots"], spot=c["close"], offset=off)]
+
+
+# ---------------------------------------------------------------- the open option's ticks
+def on_tick(state, ltp, now):
+    """A tick of the open trade's option. Target / stop on the premium LTP. Returns events and actions (empty when
+    nothing happened); the best premium so far is updated in the state."""
+    o = state.get("open")
+    if not o or o.get("pending") or o.get("exiting") or ltp is None or o.get("entryPrice") is None:
+        return []
+    if ltp > (o.get("best") or 0):
+        o["best"] = ltp
+    hit = "target" if ltp >= o["target"] else "stop" if ltp <= o["stop"] else None
+    if not hit:
+        return []
+    o["exiting"] = True
+    why = (f"premium {fmt(ltp)} reached the target {fmt(o['target'])} (entry {fmt(o['entryPrice'])} +{fmt(o['targetPts'])})"
+           if hit == "target" else
+           f"premium {fmt(ltp)} fell to the stop {fmt(o['stop'])} (entry {fmt(o['entryPrice'])} −{fmt(o['stopPts'])})")
+    return [event("exit", f"{'Target' if hit == 'target' else 'Stop'} at {now:%H:%M:%S}: {why}; sell {o['side']}",
+                  o["trade"], o["side"]),
+            action("exit", reason=hit, why=why)]
+
+
+# ---------------------------------------------------------------- answers from the service (orders)
+def on_filled(state, strike, security_id, price, qty, option, note=""):
+    o = state["open"]
+    o.pop("pending", None)
+    o.update(strike=strike, securityId=security_id, option=option, entryPrice=price, qty=qty, best=price,
+             target=round(price + o["targetPts"], 2), stop=round(price - o["stopPts"], 2))
+    return [event("info", f"Bought {lots_text(o['lots'])} ({qty} qty) {option} @ {fmt(price)}; target {fmt(o['target'])}, "
+                          f"stop {fmt(o['stop'])}" + (f" ({note})" if note else ""), o["trade"], o["side"])]
+
+
+def on_entry_failed(state, why):
+    o = state["open"] or {}
+    key, side = o.get("trade", "breakout"), o.get("side")
+    sl = state["slots"][key]
+    state["open"] = None
+    sl["status"], sl["reason"] = "skipped", f"entry not placed: {why}"
+    state["trades"] = max(0, state["trades"] - 1)
+    out = [event("skip", f"Entry not placed: {why}", key, side)]
+    _end_day(state, f"the {sl['name'].lower()} was not taken", out)
+    return out
+
+
+def spot_points(o, exit_spot):
+    if exit_spot is None or o.get("entrySpot") is None:
+        return None
+    return round((exit_spot - o["entrySpot"]) * (1 if o["side"] == "CE" else -1), 2) + 0.0
+
+
+def on_exited(state, exit_spot, price, pnl, charges, now, reason, why, s):
+    """The open trade is sold. reason: target | stop | 15:25 | kill switch | ... A breakout stop arms the reversal."""
+    o = state["open"]
+    key = o["trade"]
+    premium_pts = round(price - o["entryPrice"], 2) if price is not None and o.get("entryPrice") is not None else None
+    trade = {**{x: v for x, v in o.items() if x not in ("exiting", "pending")}, "exitAt": now.strftime("%H:%M"),
+             "exitSpot": exit_spot, "exitPrice": price, "exitReason": reason, "exitWhy": why, "premiumPts": premium_pts,
+             "points": spot_points(o, exit_spot), "pnl": pnl, "charges": charges,
+             "net": round(pnl - (charges or 0), 2) if pnl is not None else None}
+    state["closed"].append(trade)
+    state["open"] = None
+    sl = state["slots"][key]
+    sl["status"], sl["reason"] = "done", f"closed: {reason}"
+    pts = trade["points"]
+    out = [event("info", f"Sold {o['side']} @ {fmt(price)} ({fmt(premium_pts) if premium_pts is not None else '–'} premium pts), "
+                         f"spot {fmt(exit_spot)} ({'–' if pts is None else f'{pts:+.2f}'} pts), P&L {fmt(pnl)}, net {fmt(trade['net'])}. "
+                         f"Why: {reason}", key, o["side"])]
+    r = state["slots"]["reversal"]
+    if key == "breakout" and reason == "stop" and s["maxTrades"] >= 2 and r["status"] == "waiting":
+        state["stoppedAt"] = int(now.timestamp())
+        o_ = state["or"]
+        r["status"] = "armed"
+        r["reason"] = (f"the breakout's stop hit at {now:%H:%M:%S}; waiting for a close back inside "
+                       f"{fmt(o_['low'])}–{fmt(o_['high'])} -> buy {opposite(o['side'])}")
+        out.append(event("signal", f"Armed: {r['reason']}", "reversal", opposite(o["side"])))
+    elif key == "breakout" and reason == "stop":
+        _end_day(state, f"max {s['maxTrades']} trade a day", out)
+    elif key == "breakout":
+        _end_day(state, "the breakout hit its target" if reason == "target" else f"the breakout closed ({reason})", out)
+    else:
+        _end_day(state, "the reversal closed", out)
+    return out
+
+
+def on_exit_failed(state, why):
+    o = state["open"]
+    if o:
+        o.pop("exiting", None)
+    return [event("error", f"Exit not filled ({why}); retrying on the next tick", (o or {}).get("trade", ""), (o or {}).get("side"))]
+
+
+def square_off(state, spot, now, s):
+    """At squareOff: sell the open trade (one still being entered is left to the entry answer); nothing new after."""
+    out = []
+    o = state.get("open")
+    if o and not o.get("exiting") and not o.get("pending"):
+        o["exiting"] = True
+        out += [event("exit", f"{s['squareOff']} exit: sell {o['side']}", o["trade"], o["side"]),
+                action("exit", reason=s["squareOff"], why=f"{s['squareOff']} square-off")]
+    if any(sl["status"] in ("waiting", "armed") for sl in state["slots"].values()):
+        _end_day(state, f"no signal before {s['squareOff']}", out)
+    return out

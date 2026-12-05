@@ -1,0 +1,84 @@
+# ORB Quick (NIFTY, PAPER ONLY)
+
+Naveen's spec (6-Dec-2026). A separate paper algo next to the ORB Algo (docs/strategies/orb.md), whose rules, config and
+results it does not touch. It reuses the ORB Algo's pieces: the live feed and 1-minute candles, the catch-up from Dhan's
+history, the liquidity rule, the paper engine with a per-account square-off (ADR 0013), the kill switch, the feed
+watchdog, and the events / state / summary tables pattern.
+
+Every number is in `backend/orb_quick_config.py` (DEFAULTS) and can be changed in the algo's Settings. Each change is
+logged with old → new, the time and the user; new decisions use it at once, and an open trade keeps its target, stop and
+lots. Code: `backend/orb_quick_logic.py` (rules, pure), `backend/orb_quick_service.py` (runner), records through
+`backend/orb_store.py` (tables `orb_quick_*`). Own paper strategy and account "ORB Quick" (kind algo, naveen, ₹5,00,000).
+
+## Data
+- NIFTY index **1-minute candles**, 09:15-aligned, from the live feed (Dhan's intraday history after a late start or a
+  restart). Each candle is evaluated once, when it has closed.
+- **Opening range (OR)** = the high and low of the candles in the first `orMinutes` (15) minutes: 09:15–09:29. It locks
+  with the 09:29 candle; the **09:30 candle is the first signal candle**.
+- No OR size filter, no gap / open filter, no time cutoff for entries (a break at 09:30, 11:00 or 14:00 is valid), no
+  pullback or retest waiting.
+
+## Trade 1: the breakout
+- The first 1-minute candle that **closes above the OR high → buy CE**; **closes below the OR low → buy PE**. The order
+  goes in at that candle's close.
+- Exits are on the **option premium** (its LTP, checked on every tick, not on a candle close):
+  **target = entry price + 20**, **stop = entry price − 10** (`targetPts`, `stopPts`; entry price = the fill).
+- Target hit → **done for the day**.
+
+## Trade 2: the reversal (only after trade 1's stop)
+- After trade 1's stop, wait for the first 1-minute candle that **closes back inside the OR** (OR low ≤ close ≤ OR high).
+  Then buy the **opposite side**: trade 1 was CE → buy PE; trade 1 was PE → buy CE. If the candle during which the stop
+  hit closes inside, that candle counts.
+- Same exits: premium target +20, stop −10.
+- After trade 2 closes (target, stop or 15:25) → done for the day.
+- **At most `maxTrades` (2) trades a day.** A second break of the same side after trade 1 is ignored. A close beyond
+  the other side (without an inside close first) is not a reversal signal either. With `maxTrades` = 1 there is no
+  trade 2.
+
+## Orders
+- Strike: **1 ITM** (`strikeOffset` = 1). ATM = the strike nearest the spot at the signal close (a tie goes to the lower
+  strike). CE: `strikeOffset` strikes below ATM; PE: above. Example: spot 25,696 → ATM 25,700 → CE 25,650 / PE 25,750.
+- Expiry: the nearest weekly (the next weekly on an expiry day).
+- **4 lots** per trade (`lots`). All 4 are bought in one order and sold in one order (target, stop, 15:25, kill switch).
+- Liquidity: the ORB rule (traded today, live bid and ask). Not liquid → no trade, logged with the reason. There is no
+  fallback to another strike.
+- Market orders in the paper engine: the entry fills at the ask; exits sell at the bid.
+
+## Common
+- Every open trade is sold at **15:25** (`squareOff`). The account's paper engine takes orders until, and squares off at,
+  15:25 (ADR 0013); the candle closing at 15:25 is not evaluated.
+- Guards (as the ORB Algo):
+  - **Kill switch:** no new entries; or no new entries and exit all.
+  - **Feed watchdog:** no NIFTY tick for 120 s → no new entries until ticks return.
+  - **Day loss stop:** no new entries once the account's day P&L (realized + open − charges) reaches −2 % of
+    ₹5,00,000 (`dayLossStopPct`).
+- A signal that can't be taken (kill switch, stale feed, day loss, not liquid, not filled) is logged as a **skip**, and
+  that trade is not taken later.
+- **Restart / late start:** today's candles come from Dhan's history and run through the rules first (catch-up). The OR
+  and the state are right at once, but a signal from a candle that closed while the algo was not running is **missed**
+  (logged, not traded). An open trade is read back from Postgres (`orb_quick_state`) and checked against the paper
+  account: if the account no longer holds it, it is closed at the last sell. Otherwise its target and stop are checked
+  again from the next tick on.
+
+## Records
+- Tables:
+  - `orb_quick_events`: every decision (types: or, signal, skip, entry, exit, info, settings, feed, heartbeat, error);
+  - `orb_quick_state`: the state after every change;
+  - `orb_quick_daily_summary`: the 15:35 summary per trade type (breakout / reversal: trades, wins, losses, premium
+    points, spot points, gross P&L, charges, net P&L).
+- Each trade records:
+  - its type (breakout / reversal), side, option, lots and quantity;
+  - entry and exit premium, and the premium points (exit − entry);
+  - entry and exit NIFTY spot, and the spot points (CE: exit − entry; PE: entry − exit);
+  - the exit reason (target / stop / 15:25, or kill switch);
+  - gross P&L, charges and net P&L;
+  - the best premium reached while it was open.
+- A heartbeat every 15 min includes the open trade's current premium and P&L.
+- Messages name the trade once: the log's setup column shows the trade type, so the message text doesn't repeat it.
+
+## Decided by default (tell Naveen if any should change)
+- A breakout that is **skipped or missed ends the day**. Trade 2 exists only after trade 1 was taken and hit its stop.
+- A **skipped or missed reversal** ends the day too.
+- Trade 1 closed by **15:25 or the kill switch** (not by its stop) → no trade 2.
+- An exit that doesn't fill (no bids) is retried on the next tick; the trade stays open meanwhile.
+- "Closes above the OR high" is strictly above; "inside" includes the OR high and low.

@@ -40,6 +40,21 @@ FNO, IDX = "NSE_FNO", "IDX_I"
 CLOSE_DELAY = 2  # seconds after a minute ends before its candle is evaluated (late ticks)
 
 
+def why_not(oc, side):
+    """Liquidity of a strike from the chain (the shared liquidity rule): a function strike -> '' when it can trade, else
+    the reason. Also used by ORB Quick (orb_quick_service.py)."""
+    def why(k):
+        leg = (oc.get(float(k)) or {}).get(side.lower()) or {}
+        if not float(leg.get("oi") or 0) > 0 and not float(leg.get("volume") or 0) > 0:
+            return "untraded"
+        if not float(leg.get("volume") or 0) > 0:
+            return "no trades today"
+        if not (float(leg.get("top_bid_price") or 0) > 0 and float(leg.get("top_ask_price") or 0) > 0):
+            return "no bid / ask"
+        return ""
+    return why
+
+
 @dataclass
 class OrbData:
     """What the algo reads besides the feed (main.py wires it to the chain cache and Dhan history)."""
@@ -299,17 +314,7 @@ class OrbAlgoService:
 
     # ------------------------------------------------------------ actions -> paper orders
     def _why_not(self, oc, side):
-        """Liquidity of a strike from the chain (the shared liquidity rule): '' when it can trade."""
-        def why(k):
-            leg = (oc.get(float(k)) or {}).get(side.lower()) or {}
-            if not float(leg.get("oi") or 0) > 0 and not float(leg.get("volume") or 0) > 0:
-                return "untraded"
-            if not float(leg.get("volume") or 0) > 0:
-                return "no trades today"
-            if not (float(leg.get("top_bid_price") or 0) > 0 and float(leg.get("top_ask_price") or 0) > 0):
-                return "no bid / ask"
-            return ""
-        return why
+        return why_not(oc, side)
 
     def _security(self, strike, side):
         for r in self.instruments.chain(cfg.SYMBOL, self.expiry):

@@ -18,6 +18,41 @@ _Last updated: 2026-10-28 (users + login, step 1, on `feature/users-strategies`)
 | Trending OI (`trending-oi`) | backend `/api/trending-oi` | older styles; grid polish 2026-10-21 (see below) |
 | Index Components (`components`) | backend `/api/quotes`, `/api/history` | own `--cp-*` palette |
 
+## ORB Quick algo — 6-Dec-2026 (`feat/orb-quick-algo`, ADR 0016, rules `docs/strategies/orb-quick.md`; not merged yet)
+A second, separate ORB paper algo on NIFTY. The ORB Algo's rules, config and results are unchanged.
+- Rules:
+  - 15-min OR (09:15–09:29, locked by the 09:29 candle; 09:30 is the first signal candle);
+  - first 1-min close above → buy CE, below → buy PE;
+  - exits on the option premium, checked on every tick: target +20, stop −10;
+  - target → done for the day;
+  - after a stop, the first close back inside the OR → buy the opposite side once;
+  - max 2 trades;
+  - 1 ITM, 4 lots in one order each way, square-off at 15:25.
+- Guards (as ORB): kill switch, 120 s feed watchdog, day loss 2 % of ₹5,00,000, liquidity (no strike fallback).
+  Skipped or missed signals are logged and end that trade for the day.
+- Restart: catch-up from Dhan's history. Missed signals are not traded; the open trade is read back from Postgres and
+  its exits re-checked.
+- Backend:
+  - `orb_quick_config.py`, `orb_quick_logic.py` (pure), `orb_quick_service.py`;
+  - `OrbQuickAdapter` in `algo_adapters.py`;
+  - tables `orb_quick_events` / `_state` / `_daily_summary` (`schema.sql`, auto-created);
+  - strategy and account "ORB Quick" (kind algo, naveen, ₹5,00,000) created at start;
+  - env `ORB_QUICK_MODE` = paper (default) | signals | off; Postgres only.
+  - Shared from ORB without changing it: `orb_service.why_not` (liquidity), and `orb_store.PgOrbStore(prefix=...)`.
+- Frontend:
+  - the page `#/algos/orb-quick` (hub registry entry);
+  - Overview: OR, the two trades with their "Why", the open trade with premium, target, stop, best and P&L, and
+    today's closed trades;
+  - Log, Trades, Reports (by trade type), Settings and the kill switch are the hub's shared tabs.
+- Tests:
+  - `test_orb_quick.py` (21: rules, runner on the paper engine, restart, guards, records, paper-only guard);
+  - `test_orb_quick_db.py` (Postgres);
+  - `algos/orb-quick/Overview.test.tsx`.
+- Limits:
+  - without live option ticks the premium target and stop can't trigger (15:25 still squares off);
+  - the defaults "a skipped or missed breakout ends the day" and "a breakout closed by 15:25 or the kill switch arms
+    no reversal" are to be confirmed with Naveen.
+
 ## Growth Plan redesign — 13-Nov-2026 (`feature/growth-plan-ux`, not merged yet)
 Plans home with cards (status, this month, sparkline, +N linked strategies, Show archived), right-side new / edit
 drawer with a live preview, plan detail (tiles, plan vs actual chart, month grid, projection, ⋯ menu with Delete

@@ -37,6 +37,16 @@ export const ALGOS: AlgoEntry[] = [
     overview: lazy(() => import('./orb/Overview')),
   },
   {
+    slug: 'orb-quick',
+    name: 'ORB Quick',
+    category: 'intraday',
+    description: '15-min opening range break on 1-minute closes; premium target +20 / stop −10; one reversal after a stop.',
+    instruments: 'NIFTY options (1 ITM, 4 lots)',
+    strategyName: 'ORB Quick',
+    rulesDoc: 'orb-quick',
+    overview: lazy(() => import('./orb-quick/Overview')),
+  },
+  {
     slug: 'trending-oi',
     name: 'Trending OI Algo',
     category: 'intraday',

@@ -569,6 +569,39 @@ CREATE TABLE IF NOT EXISTS orb_algo_daily_summary (  -- one row per setup and da
     PRIMARY KEY (trade_date, setup)
 );
 
+-- ORB Quick (orb_quick_service.py, docs/strategies/orb-quick.md; ADR 0016). A separate algo with its own tables, same
+-- shape as the ORB Algo's; settings in th_algo_settings (slug "orb-quick").
+CREATE TABLE IF NOT EXISTS orb_quick_events (
+    id          bigserial   PRIMARY KEY,
+    trade_date  date        NOT NULL,
+    ts          timestamptz NOT NULL,
+    type        text        NOT NULL,       -- or | signal | skip | entry | exit | info | settings | feed | heartbeat | error
+    setup       text        NOT NULL DEFAULT '',  -- breakout | reversal | '' (the whole algo)
+    side        text,                       -- CE | PE
+    message     text        NOT NULL,
+    details     jsonb       NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS orb_quick_events_day ON orb_quick_events (trade_date, id);
+CREATE TABLE IF NOT EXISTS orb_quick_state (
+    trade_date  date        PRIMARY KEY,
+    state       jsonb       NOT NULL,
+    updated_at  timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS orb_quick_daily_summary (  -- one row per trade type (breakout / reversal) and day
+    trade_date      date             NOT NULL,
+    setup           text             NOT NULL,
+    trades          integer          NOT NULL,
+    wins            integer          NOT NULL,
+    losses          integer          NOT NULL,
+    premium_points  double precision NOT NULL,  -- option premium: exit - entry
+    points          double precision NOT NULL,  -- NIFTY spot points (CE: exit - entry, PE: entry - exit)
+    gross_pnl       double precision NOT NULL,
+    charges         double precision NOT NULL,
+    net_pnl         double precision NOT NULL,
+    updated_at      timestamptz      NOT NULL,
+    PRIMARY KEY (trade_date, setup)
+);
+
 -- Strategy Builder rules ("Save as weekly rule", builder.Rules): a template with its numbers, per user; Strategy Lab
 -- runs them later. spec: strikeMode / wingMode / expiryMode and their numbers (builder.rule_spec).
 CREATE TABLE IF NOT EXISTS th_builder_rules (
