@@ -18,7 +18,17 @@ _Last updated: 2026-10-28 (users + login, step 1, on `feature/users-strategies`)
 | Trending OI (`trending-oi`) | backend `/api/trending-oi` | older styles; grid polish 2026-10-21 (see below) |
 | Index Components (`components`) | backend `/api/quotes`, `/api/history` | own `--cp-*` palette |
 
-## ORB Quick algo — 6-Dec-2026 (`feat/orb-quick-algo`, ADR 0016, rules `docs/strategies/orb-quick.md`; not merged yet)
+## ORB Quick: 5-point breakout buffer — 8-Dec-2026 (`fix/orb-quick-breakout-buffer`, ADR 0017; not merged yet)
+After 7-Dec (NIFTY sitting on the OR level: a 1–3 pt close above it was bought and stopped, then the reversal too):
+- breakout needs a close ≥ OR high + 5 (CE) / ≤ OR low − 5 (PE); a wick or a smaller close is logged and ignored;
+- the reversal needs a close back inside by 5 (after CE: ≤ OR high − 5; after PE: ≥ OR low + 5);
+- entry at the start of the next candle, as before. Setting `breakoutBufferPts` (default
+  `BREAKOUT_BUFFER_POINTS` = 5) is editable in Settings and logged.
+- Only ORB Quick changed (`orb_quick_config.py`, `orb_quick_logic.py`, its Settings field and page). 12 new tests in
+  `test_orb_quick.py`.
+- There is no ORB Quick replay yet, so 7-Dec can't be re-run old vs new without building one.
+
+## ORB Quick algo — 6-Dec-2026 (`feat/orb-quick-algo`, ADR 0016, rules `docs/strategies/orb-quick.md`; merged into naveen-dev and live 6-Dec)
 A second, separate ORB paper algo on NIFTY. The ORB Algo's rules, config and results are unchanged.
 - Rules:
   - 15-min OR (09:15–09:29, locked by the 09:29 candle; 09:30 is the first signal candle);

@@ -6,8 +6,10 @@ orb_quick_service.py feeds it closed NIFTY 1-minute candles (on_minute), the ope
 paper orders and answers with on_filled / on_entry_failed / on_exited / on_exit_failed.
 
 One opening range (OR, orMinutes = 15: 09:15-09:29, locked by the 09:29 candle; 09:30 is the first signal candle).
-  breakout   the first close above the OR high -> buy CE (below the low -> buy PE)
-  reversal   only after the breakout's STOP: the first candle closing back inside the OR (low <= close <= high; the
+  breakout   the first close >= OR high + breakoutBufferPts (5 spot pts) -> buy CE (<= OR low - buffer -> buy PE);
+             a close beyond the level by less, or a wick only, is not a breakout (logged, keep waiting)
+  reversal   only after the breakout's STOP: the first candle closing back inside the OR by at least the buffer
+             (after a CE: OR low <= close <= OR high - buffer; after a PE: OR low + buffer <= close <= OR high; the
              candle during which the stop hit counts) -> buy the opposite side
 Exits on the option premium, every tick: target = entry + targetPts, stop = entry - stopPts. At squareOff (15:25)
 everything is sold. At most maxTrades (2) a day; a target, 15:25 or kill-switch exit of the breakout ends the day.
@@ -119,27 +121,55 @@ def on_minute(state, c, s, ctx):
                                    f"size {fmt(o['high'] - o['low'])} pts"))
             b = state["slots"]["breakout"]
             if b["status"] == "waiting":
-                b["status"], b["reason"] = "armed", f"watching for a close above {fmt(o['high'])} (CE) or below {fmt(o['low'])} (PE)"
+                b["status"], b["reason"] = "armed", armed_text(o, s["breakoutBufferPts"])
                 out.append(event("signal", f"Armed: {b['reason']}", "breakout"))
     if not o["done"] or mins < o["minutes"]:  # the candle that locks the OR is not a signal candle
         return out
     close, hm, hi, lo = c["close"], start.strftime("%H:%M"), o["high"], o["low"]
+    buf = s["breakoutBufferPts"]  # read on every candle: a Settings change applies to the next decision
     b, r = state["slots"]["breakout"], state["slots"]["reversal"]
     if b["status"] == "armed" and state["open"] is None:
-        if close > hi or close < lo:
-            side = "CE" if close > hi else "PE"
-            why = (f"the {hm} candle closed {fmt(close)} {'above the OR high' if side == 'CE' else 'below the OR low'} "
-                   f"{fmt(hi if side == 'CE' else lo)}")
+        b["reason"] = armed_text(o, buf)
+        if close >= hi + buf or close <= lo - buf:
+            side = "CE" if close >= hi + buf else "PE"
+            why = (f"the {hm} candle closed {fmt(close)} ≥ OR high {fmt(hi)} + {fmt(buf)}" if side == "CE" else
+                   f"the {hm} candle closed {fmt(close)} ≤ OR low {fmt(lo)} − {fmt(buf)}")
             out += _enter(state, "breakout", side, why, c, start, s, ctx)
+        elif close > hi:
+            out.append(event("info", f"Not a breakout: the {hm} candle closed {fmt(close)}, only {fmt(close - hi)} pts above "
+                                     f"OR high {fmt(hi)}, need {fmt(buf)}; waiting", "breakout"))
+        elif close < lo:
+            out.append(event("info", f"Not a breakout: the {hm} candle closed {fmt(close)}, only {fmt(lo - close)} pts below "
+                                     f"OR low {fmt(lo)}, need {fmt(buf)}; waiting", "breakout"))
+        elif c["high"] > hi or c["low"] < lo:
+            up = c["high"] > hi
+            out.append(event("info", f"Not a breakout: the {hm} candle's {'high' if up else 'low'} {fmt(c['high'] if up else c['low'])} "
+                                     f"went {'above OR high' if up else 'below OR low'} {fmt(hi if up else lo)} by its wick only, "
+                                     f"closed {fmt(close)} inside; waiting", "breakout"))
     elif r["status"] == "armed" and state["open"] is None:
         end_epoch = c["time"] + 60
         if state.get("stoppedAt") is not None and end_epoch <= state["stoppedAt"]:
             return out  # closed before the breakout's stop: not the reversal candle
-        if lo <= close <= hi:
-            side = opposite(state["firstSide"])
-            why = f"the {hm} candle closed {fmt(close)} back inside the OR ({fmt(lo)}–{fmt(hi)}) after the breakout's stop"
+        first = state["firstSide"]
+        # back inside the OR by at least the buffer: after a CE, lo <= close <= hi - buf; after a PE, lo + buf <= close <= hi
+        inside = lo <= close <= hi - buf if first == "CE" else lo + buf <= close <= hi
+        if inside:
+            side = opposite(first)
+            why = (f"the {hm} candle closed {fmt(close)} ≤ OR high {fmt(hi)} − {fmt(buf)}, back inside after the breakout's stop"
+                   if first == "CE" else
+                   f"the {hm} candle closed {fmt(close)} ≥ OR low {fmt(lo)} + {fmt(buf)}, back inside after the breakout's stop")
             out += _enter(state, "reversal", side, why, c, start, s, ctx)
+        elif lo <= close <= hi:
+            depth = hi - close if first == "CE" else close - lo
+            out.append(event("info", f"Not a reversal: the {hm} candle closed {fmt(close)}, only {fmt(depth)} pts back inside "
+                                     f"{'below OR high' if first == 'CE' else 'above OR low'} {fmt(hi if first == 'CE' else lo)}, "
+                                     f"need {fmt(buf)}; waiting", "reversal"))
     return out
+
+
+def armed_text(o, buf):
+    return (f"watching for a close ≥ {fmt(o['high'] + buf)} (OR high {fmt(o['high'])} + {fmt(buf)}) → CE, "
+            f"or ≤ {fmt(o['low'] - buf)} (OR low {fmt(o['low'])} − {fmt(buf)}) → PE")
 
 
 def _enter(state, key, side, why, c, start, s, ctx):
@@ -170,7 +200,7 @@ def _enter(state, key, side, why, c, start, s, ctx):
                      "entryAt": end.strftime("%H:%M"), "entrySpot": c["close"], "targetPts": s["targetPts"], "stopPts": s["stopPts"]}
     state["trades"] += 1
     off = s["strikeOffset"]
-    return [event("entry", cap(f"{why} -> buy {side} {lots_text(s['lots'])} ({f'{off} ITM' if off else 'ATM'}); "
+    return [event("entry", cap(f"{why} → buy {side} at the next candle: {lots_text(s['lots'])} ({f'{off} ITM' if off else 'ATM'}); "
                                f"target premium +{fmt(s['targetPts'])}, stop −{fmt(s['stopPts'])}"), key, side),
             action("enter", trade=key, side=side, lots=s["lots"], spot=c["close"], offset=off)]
 
@@ -246,8 +276,11 @@ def on_exited(state, exit_spot, price, pnl, charges, now, reason, why, s):
         state["stoppedAt"] = int(now.timestamp())
         o_ = state["or"]
         r["status"] = "armed"
-        r["reason"] = (f"the breakout's stop hit at {now:%H:%M:%S}; waiting for a close back inside "
-                       f"{fmt(o_['low'])}–{fmt(o_['high'])} -> buy {opposite(o['side'])}")
+        buf = s["breakoutBufferPts"]
+        r["reason"] = (f"the breakout's stop hit at {now:%H:%M:%S}; waiting for a close back inside by {fmt(buf)}: "
+                       + (f"≤ {fmt(o_['high'] - buf)} (OR high {fmt(o_['high'])} − {fmt(buf)})" if o["side"] == "CE" else
+                          f"≥ {fmt(o_['low'] + buf)} (OR low {fmt(o_['low'])} + {fmt(buf)})")
+                       + f" → buy {opposite(o['side'])}")
         out.append(event("signal", f"Armed: {r['reason']}", "reversal", opposite(o["side"])))
     elif key == "breakout" and reason == "stop":
         _end_day(state, f"max {s['maxTrades']} trade a day", out)

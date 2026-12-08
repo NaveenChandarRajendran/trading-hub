@@ -45,7 +45,7 @@ export function OrbQuickOverviewView({ d }: { d: QuickOverview }) {
       </div>
 
       <section className="card">
-        <div className="card-head"><h3 className="card-title">Opening range</h3><span className="muted">break above → CE · below → PE</span></div>
+        <div className="card-head"><h3 className="card-title">Opening range</h3><span className="muted">close ≥ high + {s.breakoutBufferPts} → CE · ≤ low − {s.breakoutBufferPts} → PE (spot points)</span></div>
         <div className="orb-ors">
           <div className="orb-or">
             <div className="orb-or-head"><b>{o?.minutes ?? s.orMinutes}m OR</b><span className="muted">{orWindow(o?.minutes ?? s.orMinutes)}</span>

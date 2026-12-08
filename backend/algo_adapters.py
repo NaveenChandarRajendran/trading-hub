@@ -517,6 +517,7 @@ def orb_quick_fields():
     d = q.DEFAULTS
     rows = [
         _f("Rules", "orMinutes", "Opening range (min from 09:15)", kind="int", min=1, max=120),
+        _f("Rules", "breakoutBufferPts", "Breakout buffer (NIFTY spot points)", kind="number", min=0, max=200),
         _f("Rules", "targetPts", "Target (premium points)", kind="number", min=0.5, max=500),
         _f("Rules", "stopPts", "Stop-loss (premium points)", kind="number", min=0.5, max=500),
         _f("Rules", "maxTrades", "Max trades a day (2 = + reversal)", kind="int", min=1, max=2),

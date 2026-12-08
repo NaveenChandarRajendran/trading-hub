@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { orWindow, reasonTone, strikeText, type QuickOverview } from './logic/view';
 import { OrbQuickOverviewView } from './Overview';
 
-const settings = { orMinutes: 15, targetPts: 20, stopPts: 10, maxTrades: 2, strikeOffset: 1, lots: 4, dayLossStopPct: 2, squareOff: '15:25' };
+const settings = { orMinutes: 15, breakoutBufferPts: 5, targetPts: 20, stopPts: 10, maxTrades: 2, strikeOffset: 1, lots: 4, dayLossStopPct: 2, squareOff: '15:25' };
 const empty: QuickOverview = {
   asOf: '2026-12-05T23:45:00+05:30', spot: null, expiry: null, dayOpen: null, mode: 'paper', stale: false, halted: false,
   tokenExpired: false, or: null, slots: [], open: [], closed: [], trades: 0, settings, funds: null,
@@ -48,5 +48,6 @@ describe('ORB Quick overview', () => {
     expect(out).toContain('130.05');
     expect(out).toContain('-10.10');
     expect(out).toContain('2 / 2');
+    expect(out).toContain('close ≥ high + <!-- -->5<!-- --> → CE');
   });
 });

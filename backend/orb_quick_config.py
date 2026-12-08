@@ -22,8 +22,12 @@ SESSION_OPEN = time(9, 15)
 # the two trades: key -> name (the log's setup column)
 TRADES = {"breakout": "Breakout", "reversal": "Reversal"}
 
+BREAKOUT_BUFFER_POINTS = 5.0  # NIFTY spot points a close must clear the level by (breakout and reversal; ADR 0017)
+
 DEFAULTS = {
     "orMinutes": 15,           # opening range 09:15 .. 09:15 + orMinutes - 1 (15: 09:15-09:29; 09:30 is the first signal)
+    "breakoutBufferPts": BREAKOUT_BUFFER_POINTS,  # breakout: close >= OR high + this (CE) / <= OR low - this (PE);
+                               # reversal after a stop: close back inside by at least this
     "targetPts": 20.0,         # premium target = entry price + this
     "stopPts": 10.0,           # premium stop = entry price - this
     "maxTrades": 2,            # 1: the breakout only; 2: + the reversal after its stop

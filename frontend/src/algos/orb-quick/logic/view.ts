@@ -16,7 +16,7 @@ export interface ClosedQuickTrade extends QuickTrade {
   premiumPts: number | null; points: number | null; pnl: number | null; charges: number | null; net: number | null;
 }
 export interface QuickSettings {
-  orMinutes: number; targetPts: number; stopPts: number; maxTrades: number; strikeOffset: number; lots: number;
+  orMinutes: number; breakoutBufferPts: number; targetPts: number; stopPts: number; maxTrades: number; strikeOffset: number; lots: number;
   dayLossStopPct: number; squareOff: string;
 }
 export interface QuickOverview {

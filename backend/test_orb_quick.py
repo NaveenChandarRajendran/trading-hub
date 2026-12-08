@@ -406,3 +406,104 @@ def test_cannot_reach_a_real_order_endpoint():
         low = src.lower()
         for w in ORDER_WORDS:
             assert w not in low, f"{name} mentions {w!r}"
+
+
+# ---------------------------------------------------------------- the 5-point breakout buffer (ADR 0017)
+def infos(out):
+    return [e["message"] for e in out if e["type"] == "event" and e["kind"] == "info"]
+
+
+@pytest.mark.parametrize("pts", [1, 2, 3, 4])
+def test_a_close_1_to_4_points_above_is_not_a_breakout_then_5_plus_is(pts):
+    st = L.new_state(DAY, S)
+    run_or(st)  # OR high 24,050, low 23,950
+    out = L.on_minute(st, candle("09:47", 24040, 24050 + pts, 24040, 24050 + pts), S, {"live": True})
+    assert not acts(out) and st["open"] is None and st["slots"]["breakout"]["status"] == "armed"
+    assert infos(out) == [f"Not a breakout: the 09:47 candle closed {24050 + pts:,}, only {pts} pts above OR high 24,050, need 5; waiting"]
+    out = L.on_minute(st, candle("09:48", 24054, 24058, 24050, 24057.3), S, {"live": True})
+    (a,) = acts(out)
+    assert a["side"] == "CE" and st["open"]["entryAt"] == "09:49"  # bought at the start of the next candle
+    entry = next(e["message"] for e in out if e.get("kind") == "entry")
+    assert entry.startswith("The 09:48 candle closed 24,057.3 ≥ OR high 24,050 + 5 → buy CE at the next candle: 4 lots (1 ITM)")
+
+
+def test_a_wick_beyond_with_a_close_short_of_the_buffer_is_not_a_breakout():
+    st = L.new_state(DAY, S)
+    run_or(st)
+    out = L.on_minute(st, candle("09:47", 24040, 24060, 24040, 24053), S, {"live": True})  # wick +10, close +3
+    assert not acts(out) and "only 3 pts above OR high 24,050, need 5" in infos(out)[0]
+    out = L.on_minute(st, candle("09:48", 24040, 24062, 24040, 24045), S, {"live": True})  # wick +12, close inside
+    assert not acts(out) and "by its wick only, closed 24,045 inside" in infos(out)[0]
+    assert st["slots"]["breakout"]["status"] == "armed"
+
+
+@pytest.mark.parametrize("close, side", [(24055, "CE"), (23945, "PE")])
+def test_exactly_the_buffer_is_a_breakout(close, side):
+    st = L.new_state(DAY, S)
+    run_or(st)
+    (a,) = acts(L.on_minute(st, candle("09:47", 24000, max(close, 24000), min(close, 24000), close), S, {"live": True}))
+    assert a["side"] == side
+
+
+def test_pe_needs_a_close_5_below_the_or_low():
+    st = L.new_state(DAY, S)
+    run_or(st)
+    for hm, c in (("09:47", 23949), ("09:48", 23946)):  # 1 and 4 below
+        out = L.on_minute(st, candle(hm, 23955, 23955, c, c), S, {"live": True})
+        assert not acts(out) and "below OR low 23,950, need 5" in infos(out)[0]
+    out = L.on_minute(st, candle("09:49", 23948, 23948, 23940, 23944), S, {"live": True})
+    assert acts(out)[0]["side"] == "PE"
+    assert any("closed 23,944 ≤ OR low 23,950 − 5 → buy PE at the next candle" in e["message"] for e in out if e["type"] == "event")
+
+
+def test_reversal_needs_a_close_5_back_inside():
+    st = L.new_state(DAY, S)
+    run_or(st)
+    L.on_minute(st, candle("09:42", 24000, 24070, 24000, 24060), S, {"live": True})
+    fill(st, 120.0)
+    L.on_tick(st, 110.0, at("09:43", 20))
+    L.on_exited(st, 24060, 109.95, -650.0, 40.0, at("09:43", 20), "stop", "", S)
+    assert "≤ 24,045 (OR high 24,050 − 5) → buy PE" in st["slots"]["reversal"]["reason"]
+    out = L.on_minute(st, candle("09:43", 24060, 24060, 24048, 24048), S, {"live": True})  # 2 pts back inside
+    assert not acts(out) and infos(out) == ["Not a reversal: the 09:43 candle closed 24,048, only 2 pts back inside below "
+                                           "OR high 24,050, need 5; waiting"]
+    out = L.on_minute(st, candle("09:44", 24048, 24048, 24044, 24045), S, {"live": True})  # exactly 5 back inside
+    (a,) = acts(out)
+    assert (a["trade"], a["side"]) == ("reversal", "PE")
+
+
+def test_reversal_after_a_pe_stop_needs_a_close_5_above_the_low():
+    st = L.new_state(DAY, S)
+    run_or(st)
+    L.on_minute(st, candle("09:42", 23960, 23960, 23930, 23940), S, {"live": True})
+    fill(st, 120.0)
+    L.on_tick(st, 110.0, at("09:43", 20))
+    L.on_exited(st, 23940, 109.95, -650.0, 40.0, at("09:43", 20), "stop", "", S)
+    assert not acts(L.on_minute(st, candle("09:43", 23940, 23953, 23940, 23953), S, {"live": True}))  # 3 inside
+    (a,) = acts(L.on_minute(st, candle("09:44", 23953, 23956, 23950, 23955), S, {"live": True}))
+    assert a["side"] == "CE"
+
+
+def test_runner_buffer_and_a_settings_change_apply_to_the_next_decision(env):
+    svc, paper, clock, store, qs, _ = env
+    morning(svc, paper, clock)
+    minute(svc, paper, clock, "09:31", 24040, 24060, 24040, 24053)  # +3: no order
+    assert acc_orders(store) == [] and svc.state["open"] is None
+    svc.set_settings({"breakoutBufferPts": 10.0}, who="naveen")
+    assert any(e["message"].startswith("Setting breakoutBufferPts: 5.0 -> 10.0 (by naveen)") for e in events(qs, "settings"))
+    minute(svc, paper, clock, "09:32", 24053, 24058, 24050, 24057)  # +7: enough for 5, not for 10
+    assert acc_orders(store) == [] and "need 10" in events(qs, "info")[-1]["message"]
+    minute(svc, paper, clock, "09:33", 24057, 24062, 24055, 24060)  # +10: breakout
+    o = svc.state["open"]
+    assert (o["side"], o["entryAt"], o["strike"]) == ("CE", "09:34", 24000.0) and len(acc_orders(store)) == 1
+    assert "+ 10 → buy CE at the next candle" in events(qs, "entry")[-1]["message"]
+
+
+def test_buffer_setting_is_validated():
+    from algo_adapters import orb_quick_fields
+    from algo_settings import check
+    f = next(x for x in orb_quick_fields() if x["key"] == "breakoutBufferPts")
+    assert f["default"] == cfg.BREAKOUT_BUFFER_POINTS == 5.0
+    assert check(orb_quick_fields(), {"breakoutBufferPts": 0}) == {"breakoutBufferPts": 0}
+    with pytest.raises(ValueError):
+        check(orb_quick_fields(), {"breakoutBufferPts": -1})

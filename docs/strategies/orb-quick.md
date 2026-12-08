@@ -18,17 +18,27 @@ lots. Code: `backend/orb_quick_logic.py` (rules, pure), `backend/orb_quick_servi
 - No OR size filter, no gap / open filter, no time cutoff for entries (a break at 09:30, 11:00 or 14:00 is valid), no
   pullback or retest waiting.
 
-## Trade 1: the breakout
-- The first 1-minute candle that **closes above the OR high → buy CE**; **closes below the OR low → buy PE**. The order
-  goes in at that candle's close.
+## Trade 1: the breakout (5-point buffer, from 8-Dec-2026, ADR 0017)
+- The first 1-minute candle that **closes at or above OR high + 5 → buy CE**; **closes at or below OR low − 5 → buy
+  PE** (NIFTY spot points, `breakoutBufferPts`, default `BREAKOUT_BUFFER_POINTS` = 5).
+- A candle that goes beyond the level only by its wick, or closes beyond it by less than 5 points, is **not a
+  breakout**: it is logged as an info line ("closed X, only Y pts above OR high, need 5") and the algo keeps waiting.
+- Entry: when a candle confirms the breakout, the order goes in at the **start of the next candle** (a market order as
+  soon as the confirming candle has closed). There is no extra condition on the next candle.
+- Why: on 7-Dec-2026 NIFTY sat on the OR level. A close 1–3 points above it was taken as a breakout and stopped out,
+  then the reversal was stopped out too, while the market only held the level.
 - Exits are on the **option premium** (its LTP, checked on every tick, not on a candle close):
   **target = entry price + 20**, **stop = entry price − 10** (`targetPts`, `stopPts`; entry price = the fill).
 - Target hit → **done for the day**.
 
 ## Trade 2: the reversal (only after trade 1's stop)
-- After trade 1's stop, wait for the first 1-minute candle that **closes back inside the OR** (OR low ≤ close ≤ OR high).
-  Then buy the **opposite side**: trade 1 was CE → buy PE; trade 1 was PE → buy CE. If the candle during which the stop
-  hit closes inside, that candle counts.
+- After trade 1's stop, wait for the first 1-minute candle that **closes back inside the OR by at least 5 points**
+  (the same buffer):
+  - trade 1 was CE → a close **at or below OR high − 5** (and not below the OR low) → buy PE;
+  - trade 1 was PE → a close **at or above OR low + 5** (and not above the OR high) → buy CE.
+
+  A close back inside by less than 5 points is ignored (logged, keep waiting). If the candle during which the stop hit
+  closes inside by 5, that candle counts. The entry is at the start of the next candle.
 - Same exits: premium target +20, stop −10.
 - After trade 2 closes (target, stop or 15:25) → done for the day.
 - **At most `maxTrades` (2) trades a day.** A second break of the same side after trade 1 is ignored. A close beyond
@@ -81,4 +91,6 @@ lots. Code: `backend/orb_quick_logic.py` (rules, pure), `backend/orb_quick_servi
 - A **skipped or missed reversal** ends the day too.
 - Trade 1 closed by **15:25 or the kill switch** (not by its stop) → no trade 2.
 - An exit that doesn't fill (no bids) is retried on the next tick; the trade stays open meanwhile.
-- "Closes above the OR high" is strictly above; "inside" includes the OR high and low.
+- The breakout needs a close at or above OR high + 5 (at or below OR low − 5). "Back inside" for the reversal is
+  within the OR, at least 5 points from the side that broke (8-Dec-2026; before: any close above the high, and any
+  close inside).
