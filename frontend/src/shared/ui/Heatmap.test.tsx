@@ -3,7 +3,7 @@
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { buildCalendar } from '../../apps/paper-trade/logic/calendar';
-import { HeatTipCard, longDay } from './Heatmap';
+import { Heatmap, HeatTipCard, longDay } from './Heatmap';
 
 describe('heatmap day card', () => {
   it('a traded day', () => {
@@ -26,5 +26,13 @@ describe('heatmap day card', () => {
     const cal = buildCalendar('2026-11-30', '2026-12-04', [{ date: '2026-11-30', realized: 100, charges: 10, net: 90, trades: 1 }], [], '2026-12-04');
     const cell = cal.weeks.flat().find((c) => c?.date === '2026-11-30');
     expect(cell?.detail).toEqual({ net: 90, realized: 100, charges: 10, trades: 1, wins: undefined, losses: undefined });
+  });
+  it('cells are never disabled (a disabled button gets no hover), read-only ones say so with aria-disabled', () => {
+    const cal = buildCalendar('2026-11-30', '2026-12-04', [{ date: '2026-11-30', realized: 100, charges: 10, net: 90, trades: 1 }], [], '2026-12-04');
+    const readOnly = renderToString(<Heatmap weeks={cal.weeks} months={cal.months} />);
+    expect(readOnly).not.toContain('disabled=""');
+    expect(readOnly).toContain('aria-disabled="true"');
+    const clickable = renderToString(<Heatmap weeks={cal.weeks} months={cal.months} onSelect={() => undefined} />);
+    expect(clickable).not.toContain('aria-disabled');
   });
 });

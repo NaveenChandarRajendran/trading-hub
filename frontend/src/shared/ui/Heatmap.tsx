@@ -69,11 +69,13 @@ export function Heatmap({ weeks, months, selected, onSelect }: HeatmapProps) {
                   style={{ gridColumn: w + 1, gridRow: d + 1 }}
                   aria-label={c.title}
                   aria-describedby={tip?.cell.date === c.date ? 'heat-tip' : undefined}
-                  disabled={!onSelect || c.level === 'future'}
+                  // not `disabled`: a disabled button gets no mouse events, so the day card would never open on a
+                  // calendar without day clicks (the Algos reports). aria-disabled keeps it read-only for screen readers.
+                  aria-disabled={!onSelect || c.level === 'future' ? true : undefined}
                   onMouseEnter={(e) => show(c, e.currentTarget)}
                   onFocus={(e) => show(c, e.currentTarget)}
                   onBlur={hide}
-                  onClick={() => onSelect?.(c.date)}
+                  onClick={() => { if (onSelect && c.level !== 'future') onSelect(c.date); }}
                 />
               ) : (
                 <span key={`${w}-${d}`} style={{ gridColumn: w + 1, gridRow: d + 1 }} />
