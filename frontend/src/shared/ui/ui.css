@@ -167,3 +167,20 @@
   .ds.rx-dialog, .ds.rx-pop, .ds.rx-menu, .ds.rx-tip { animation: rx-in 120ms ease-out; }
 }
 @keyframes rx-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Heatmap day card (Heatmap.tsx): rendered in <body>, fixed to the viewport, above the hovered day (below it near the top) */
+.ds.heat-tip { position: fixed; z-index: 1000; transform: translateY(-100%); pointer-events: none; box-sizing: border-box;
+  padding: var(--sp-2) var(--sp-3); background: var(--surface); color: var(--text); border: 1px solid var(--border-strong);
+  border-radius: var(--r-md); box-shadow: var(--shadow-pop); font-size: var(--fs-sm); line-height: 1.4; }
+.ds.heat-tip.below { transform: none; }
+.ds.heat-tip .heat-tip-date { color: var(--text-2); font-weight: 500; padding-bottom: var(--sp-1); margin-bottom: var(--sp-1);
+  border-bottom: 1px solid var(--border); }
+.ds.heat-tip .heat-tip-net { font-size: var(--fs-lg); font-weight: 600; }
+.ds.heat-tip .heat-tip-net-label { margin-left: var(--sp-1); font-size: var(--fs-xs); font-weight: 400; color: var(--text-3); }
+.ds.heat-tip .heat-tip-rows { display: grid; grid-template-columns: auto 1fr; gap: 2px var(--sp-3); margin: var(--sp-1) 0 0; }
+.ds.heat-tip .heat-tip-rows dt { color: var(--text-3); }
+.ds.heat-tip .heat-tip-rows dd { margin: 0; text-align: right; }
+.ds.heat-tip .heat-tip-note { color: var(--text-3); }
+.ds.heat-tip .up { color: var(--up); }
+.ds.heat-tip .down { color: var(--down); }
+.ds .heat-cell.hot { outline: 1px solid var(--text-2); outline-offset: 1px; }

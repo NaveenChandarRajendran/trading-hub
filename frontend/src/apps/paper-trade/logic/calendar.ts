@@ -45,7 +45,10 @@ export interface CalendarView {
   months: { label: string; week: number }[];
 }
 
-export function buildCalendar(from: string, to: string, rows: PnlRow[], holidays: string[], today: string): CalendarView {
+/** A day row; the Algos reports add won / lost, which the hover card shows when present. */
+export type CalendarRow = PnlRow & { wins?: number; losses?: number };
+
+export function buildCalendar(from: string, to: string, rows: CalendarRow[], holidays: string[], today: string): CalendarView {
   const byDate = new Map(rows.map((r) => [r.date, r]));
   const off = new Set(holidays);
   const maxAbs = rows.reduce((m, r) => Math.max(m, Math.abs(r.net)), 0);
@@ -61,7 +64,8 @@ export function buildCalendar(from: string, to: string, rows: PnlRow[], holidays
     week.map((d): HeatCell | null => {
       if (d < from || d > to) return null;
       const r = byDate.get(d);
-      if (r) return { date: d, level: level(r.net, maxAbs), title: `${label(d)}: ${fmt(r.net)} net, ${r.trades} trade${r.trades === 1 ? '' : 's'}` };
+      if (r) return { date: d, level: level(r.net, maxAbs), title: `${label(d)}: ${fmt(r.net)} net, ${r.trades} trade${r.trades === 1 ? '' : 's'}`,
+        detail: { net: r.net, realized: r.realized, charges: r.charges, trades: r.trades, wins: r.wins, losses: r.losses } };
       if (off.has(d)) return { date: d, level: 'off', title: `${label(d)}: market holiday` };
       if (d > today) return { date: d, level: 'future', title: label(d) };
       return { date: d, level: 'empty', title: `${label(d)}: no trades` };
