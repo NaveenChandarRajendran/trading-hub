@@ -556,3 +556,9 @@ def test_replay_same_minute_target_and_stop_takes_the_stop_and_squares_off_at_15
         m += 1
     t, _ = replay_day(spot, S, lambda k, side: flat_opt, STRIKES, LOT)
     assert (t[0]["exitReason"], t[0]["exitAt"], t[0]["exitPrice"], t[0]["best"]) == ("15:25", "15:25", 122, 125)
+
+
+def test_strike_selection_ignores_duplicate_strikes():
+    ks = [25700, 25700, 25750, 25750, 25800, 25800]  # CE and PE legs: each strike twice
+    assert L.strike_for(ks, 25770.2, "PE", 1) == (25750, 25800)
+    assert L.strike_for(ks, 25794.5, "CE", 1) == (25800, 25750)

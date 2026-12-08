@@ -76,7 +76,7 @@ def minute_of(epoch_start):
 def strike_for(strikes, spot, side, offset):
     """(ATM, the strike `offset` strikes in the money: CE below ATM, PE above) or (ATM, None) off the list.
     ATM = the strike nearest spot (a tie goes to the lower strike)."""
-    ks = sorted(float(k) for k in strikes)
+    ks = sorted({float(k) for k in strikes})  # each strike once (a list of CE and PE legs names it twice)
     if not ks:
         return None, None
     atm = min(ks, key=lambda k: (abs(k - spot), k))
@@ -320,8 +320,10 @@ def replay_day(candles, s, option_candles, strikes, lot_size, expiry=""):
               -> target at the target level (both in one minute: the stop, the cautious choice; ticks are not in history)
       15:25   the close of the option candle ending at squareOff; the spot exit is that minute's NIFTY close
     option_candles(strike, side) -> {epoch start: candle} (empty when Dhan has none); strikes: the listed strikes.
-    Returns (trades, events): trades as live (pnl gross; charges left to the caller), events = the decision log."""
+    Returns (trades, events): trades as live (gross P&L, the paper engine's charges, net), events = the decision log."""
     from datetime import timedelta as _td
+
+    from algo_logic import round_trip_charges
     rows = sorted(candles, key=lambda x: x["time"])
     day = datetime.fromtimestamp(rows[0]["time"], IST).date().isoformat() if rows else ""
     state, log = new_state(day, s), []
@@ -367,7 +369,8 @@ def replay_day(candles, s, option_candles, strikes, lot_size, expiry=""):
                 if hit:
                     px = o["stop"] if hit == "stop" else o["target"]
                     at = start + _td(seconds=30)  # inside the minute: this candle may still be the reversal candle
-                    note(on_exited(state, c["close"], px, round((px - o["entryPrice"]) * o["qty"], 2), None, at, hit,
+                    note(on_exited(state, c["close"], px, round((px - o["entryPrice"]) * o["qty"], 2),
+                                   round_trip_charges(o["entryPrice"], px, o["qty"]), at, hit,
                                    f"replay: option {'low' if hit == 'stop' else 'high'} {fmt(oc['low'] if hit == 'stop' else oc['high'])} "
                                    f"reached the {hit} {fmt(px)} in the {start:%H:%M} minute", s), at)
         outs = on_minute(state, c, s, {"live": True, "capital": 0})
@@ -381,6 +384,7 @@ def replay_day(candles, s, option_candles, strikes, lot_size, expiry=""):
         oc = series(o["strike"], o["side"]).get(c["time"])
         px = oc["close"] if oc else None
         at = datetime.combine(start.date(), sq, IST)
-        note(on_exited(state, c["close"], px, round((px - o["entryPrice"]) * o["qty"], 2) if px is not None else None, None,
+        note(on_exited(state, c["close"], px, round((px - o["entryPrice"]) * o["qty"], 2) if px is not None else None,
+                       round_trip_charges(o["entryPrice"], px, o["qty"]) if px is not None else None,
                        at, s["squareOff"], f"{s['squareOff']} square-off (replay: the option's close)", s), at)
     return state["closed"], log

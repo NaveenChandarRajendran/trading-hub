@@ -22,7 +22,6 @@ import os
 from datetime import date, timedelta
 
 import orb_quick_config as cfg
-from algo_logic import round_trip_charges
 from orb_quick_logic import fmt, replay_day
 from toi_algo_data import option_expiry
 
@@ -72,11 +71,7 @@ def run(day, buffers, client, instruments, log=print):
     out = {}
     for b in buffers:
         s = cfg.merged({"breakoutBufferPts": b})
-        trades, events = replay_day(spot, s, option_candles, [k for k, _t in ids], lot, expiry)
-        for t in trades:
-            if t.get("exitPrice") is not None:
-                t["charges"] = round_trip_charges(t["entryPrice"], t["exitPrice"], t["qty"])
-                t["net"] = round(t["pnl"] - t["charges"], 2)
+        trades, events = replay_day(spot, s, option_candles, sorted({k for k, _t in ids}), lot, expiry)
         out[b] = (trades, events)
     return out, expiry
 
