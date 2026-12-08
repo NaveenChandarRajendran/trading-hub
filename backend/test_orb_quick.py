@@ -12,6 +12,7 @@ import pytest
 
 import orb_quick_config as cfg
 import orb_quick_logic as L
+from orb_quick_logic import replay_day
 from orb_quick_service import OrbQuickService
 from orb_service import OrbData
 from orb_store import MemoryOrbStore
@@ -507,3 +508,51 @@ def test_buffer_setting_is_validated():
     assert check(orb_quick_fields(), {"breakoutBufferPts": 0}) == {"breakoutBufferPts": 0}
     with pytest.raises(ValueError):
         check(orb_quick_fields(), {"breakoutBufferPts": -1})
+
+
+# ---------------------------------------------------------------- replay (orb_quick_replay.py)
+def day_candles(closes_from_0930):
+    """09:15-09:29 OR 23,950-24,050 (the 09:15 candle sets it), then one candle per close from 09:30."""
+    rows = [candle("09:15", 24000, 24050, 23950, 24000)] + [candle(f"09:{m}", 24000, 24010, 23990, 24000) for m in range(16, 30)]
+    for i, c in enumerate(closes_from_0930):
+        m = 9 * 60 + 30 + i
+        rows.append(candle(f"{m // 60:02d}:{m % 60:02d}", c, c, c, c))
+    return rows
+
+
+def opt_series(path):
+    """{epoch: candle} from {hm: (open, high, low, close)}."""
+    return {epoch(hm): {"time": epoch(hm), "open": o, "high": h, "low": lo, "close": c} for hm, (o, h, lo, c) in path.items()}
+
+
+STRIKES = [float(k) for k in range(23700, 24401, 50)]
+
+
+def test_replay_old_rule_trades_a_half_point_break_the_new_rule_does_not():
+    spot = day_candles([24050.45, 24030, 24000, 24000])  # 09:30 closes 0.45 above the high, then falls back
+    ce = opt_series({"09:31": (120, 121, 109, 110), "09:32": (110, 111, 105, 106)})
+    pe = opt_series({"09:32": (100, 101, 99, 100), "09:33": (100, 121, 99, 120)})
+
+    def oc(strike, side):
+        return ce if side == "CE" else pe
+    old, _ = replay_day(spot, {**S, "breakoutBufferPts": 0}, oc, STRIKES, LOT)
+    assert [(t["trade"], t["side"], t["entryAt"], t["entryPrice"], t["exitReason"], t["exitPrice"]) for t in old] == [
+        ("breakout", "CE", "09:31", 120, "stop", 110), ("reversal", "PE", "09:32", 100, "target", 120)]
+    assert old[0]["pnl"] == -10 * 4 * LOT and old[1]["pnl"] == 20 * 4 * LOT
+    new, log = replay_day(spot, S, oc, STRIKES, LOT)
+    assert new == [] and any("only 0.45 pts above OR high 24,050, need 5" in e["message"] for e in log)
+
+
+def test_replay_same_minute_target_and_stop_takes_the_stop_and_squares_off_at_1525():
+    spot = day_candles([24060] + [24070] * 400)
+    both = opt_series({"09:31": (120, 141, 109, 130)})  # target 140 and stop 110 in one minute
+    t, _ = replay_day(spot, S, lambda k, side: both, STRIKES, LOT)
+    assert t[0]["exitReason"] == "stop" and t[0]["exitPrice"] == 110
+    flat_opt = {epoch("09:31"): {"time": epoch("09:31"), "open": 120, "high": 125, "low": 115, "close": 121}}
+    m = 9 * 60 + 32
+    while m < 15 * 60 + 25:
+        hm = f"{m // 60:02d}:{m % 60:02d}"
+        flat_opt[epoch(hm)] = {"time": epoch(hm), "open": 121, "high": 125, "low": 115, "close": 122}
+        m += 1
+    t, _ = replay_day(spot, S, lambda k, side: flat_opt, STRIKES, LOT)
+    assert (t[0]["exitReason"], t[0]["exitAt"], t[0]["exitPrice"], t[0]["best"]) == ("15:25", "15:25", 122, 125)

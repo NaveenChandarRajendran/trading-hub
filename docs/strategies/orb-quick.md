@@ -94,3 +94,15 @@ lots. Code: `backend/orb_quick_logic.py` (rules, pure), `backend/orb_quick_servi
 - The breakout needs a close at or above OR high + 5 (at or below OR low − 5). "Back inside" for the reversal is
   within the OR, at least 5 points from the side that broke (8-Dec-2026; before: any close above the high, and any
   close inside).
+
+## Replay (`backend/orb_quick_replay.py`, 8-Dec-2026)
+`python orb_quick_replay.py --day 2026-12-07` runs one past day through the same rules as live
+(`orb_quick_logic.replay_day`), with and without the breakout buffer (`--buffers 0,5`), and prints both trade lists
+side by side (time, side, strike, entry, exit, reason, premium and spot points, gross, charges, net). `--log` also prints
+each rule's decision log. Read-only Dhan history (NIFTY index and the chosen options' 1-minute candles), cached in
+`backend/data/orb_quick_history/`; no orders, no database.
+- Entries fill at the open of the minute after the signal. Exits are judged on the option's 1-minute high / low (not
+  ticks); when target and stop fall in one minute, the stop is taken. 15:25 exits at that minute's close.
+- Only days whose option expiry is still in Dhan's instrument list can be replayed (the options' IDs come from it), so
+  run a day before its weekly expiry passes.
+

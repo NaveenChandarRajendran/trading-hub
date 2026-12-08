@@ -309,3 +309,78 @@ def square_off(state, spot, now, s):
     if any(sl["status"] in ("waiting", "armed") for sl in state["slots"].values()):
         _end_day(state, f"no signal before {s['squareOff']}", out)
     return out
+
+
+# ---------------------------------------------------------------- replay (orb_quick_replay.py): the same rules over history
+def replay_day(candles, s, option_candles, strikes, lot_size, expiry=""):
+    """The rules over one day of NIFTY 1-minute candles (Dhan history), with the options' 1-minute candles for the
+    premium. Same functions as live (on_minute, on_filled, on_tick's levels, on_exited); only the fills differ:
+      entry   the option candle's OPEN of the minute after the signal (live: a market buy right then)
+      exits   each option candle from the entry minute on: low <= stop -> stop at the stop level; else high >= target
+              -> target at the target level (both in one minute: the stop, the cautious choice; ticks are not in history)
+      15:25   the close of the option candle ending at squareOff; the spot exit is that minute's NIFTY close
+    option_candles(strike, side) -> {epoch start: candle} (empty when Dhan has none); strikes: the listed strikes.
+    Returns (trades, events): trades as live (pnl gross; charges left to the caller), events = the decision log."""
+    from datetime import timedelta as _td
+    rows = sorted(candles, key=lambda x: x["time"])
+    day = datetime.fromtimestamp(rows[0]["time"], IST).date().isoformat() if rows else ""
+    state, log = new_state(day, s), []
+    sq = datetime.strptime(s["squareOff"], "%H:%M").time()
+    opts = {}  # (strike, side) -> {epoch: candle}
+
+    def series(strike, side):
+        if (strike, side) not in opts:
+            opts[(strike, side)] = option_candles(strike, side) or {}
+        return opts[(strike, side)]
+
+    def note(outs, at):
+        for o in outs:
+            if o["type"] == "event":
+                log.append({"time": at.strftime("%H:%M:%S"), "kind": o["kind"], "trade": o["data"].get("setup", ""),
+                            "message": o["message"]})
+
+    pending = None  # an "enter" action waiting for the next minute's open
+    last = None
+    for c in rows:
+        mins, start = minute_of(c["time"])
+        if mins < 0:
+            continue
+        end = start + _td(minutes=1)
+        if end.time() >= sq:  # the candle closing at squareOff is not evaluated: everything is sold at its close
+            last = (c, start)
+            break
+        if pending:  # the entry: at this minute's open
+            a, pending = pending, None
+            atm, strike = strike_for(strikes, a["spot"], a["side"], a["offset"])
+            oc = series(strike, a["side"]).get(c["time"]) if strike is not None else None
+            if oc is None:
+                note(on_entry_failed(state, f"no option history for {fmt(strike)} {a['side']} at {start:%H:%M}"), start)
+            else:
+                note(on_filled(state, strike, None, oc["open"], a["lots"] * lot_size,
+                               f"NIFTY {fmt(strike)} {a['side']} ({expiry})", f"ATM {fmt(atm)}, replay fill at the open"), start)
+        o = state["open"]
+        if o and not o.get("pending"):  # the premium exits during this minute
+            oc = series(o["strike"], o["side"]).get(c["time"])
+            if oc is not None:
+                o["best"] = max(o.get("best") or 0, oc["high"])
+                hit = "stop" if oc["low"] <= o["stop"] else "target" if oc["high"] >= o["target"] else None
+                if hit:
+                    px = o["stop"] if hit == "stop" else o["target"]
+                    at = start + _td(seconds=30)  # inside the minute: this candle may still be the reversal candle
+                    note(on_exited(state, c["close"], px, round((px - o["entryPrice"]) * o["qty"], 2), None, at, hit,
+                                   f"replay: option {'low' if hit == 'stop' else 'high'} {fmt(oc['low'] if hit == 'stop' else oc['high'])} "
+                                   f"reached the {hit} {fmt(px)} in the {start:%H:%M} minute", s), at)
+        outs = on_minute(state, c, s, {"live": True, "capital": 0})
+        note(outs, end)
+        for a in (x for x in outs if x["type"] == "action" and x["do"] == "enter"):
+            pending = a
+        last = (c, start)
+    o = state["open"]
+    if o and not o.get("pending") and last:
+        c, start = last
+        oc = series(o["strike"], o["side"]).get(c["time"])
+        px = oc["close"] if oc else None
+        at = datetime.combine(start.date(), sq, IST)
+        note(on_exited(state, c["close"], px, round((px - o["entryPrice"]) * o["qty"], 2) if px is not None else None, None,
+                       at, s["squareOff"], f"{s['squareOff']} square-off (replay: the option's close)", s), at)
+    return state["closed"], log
