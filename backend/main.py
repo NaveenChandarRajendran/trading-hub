@@ -518,7 +518,14 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         strategies.options = options
         options_api.register(app, options, strategies)
         if telegram:
-            bot = telegram(paper, strategies) if callable(telegram) else telegram_bot_for(telegram, paper, strategies, auth)
+            def alert(name, account, svc, mode):  # an algo the bot reports (ADR 0018); not running = off
+                return {"name": name, "account": account, "service": svc, "mode": (mode or "off") if svc else "off"}
+            algos = [alert("ORB Quick", orbq_cfg.ACCOUNT_NAME, orbq, orb_quick_mode),
+                     alert("ORB Algo", orb_cfg.ACCOUNT_NAME, orb, orb_mode),
+                     alert("Trending OI Algo", toi_cfg.ACCOUNT_NAME, toi, toi_mode),
+                     alert("OI Breakout Algo", algo_config.ACCOUNT_NAME, algo, algo_mode)]
+            bot = (telegram(paper, strategies) if callable(telegram)
+                   else telegram_bot_for(telegram, paper, strategies, auth, algos))
             if bot:
                 bots.append(bot)
                 app.state.telegram = bot
@@ -565,7 +572,7 @@ def telegram_config(env=os.environ):
     return {"token": token, "chat_id": int(chat), "user": env.get("TELEGRAM_USER", "naveen").strip() or "naveen"}
 
 
-def telegram_bot_for(cfg, paper, strategies, auth):
+def telegram_bot_for(cfg, paper, strategies, auth, algos=()):
     """The PAPER-only Telegram bot (telegram_bot.py) trading into cfg["user"]'s "Telegram" strategy, or None."""
     found = auth.store.user_by_name(Auth.norm(cfg["user"]))
     if not found:
@@ -574,7 +581,7 @@ def telegram_bot_for(cfg, paper, strategies, auth):
     from telegram_bot import TelegramBot  # only imported when the bot is configured
     from telegram_desk import Desk
     user = found[0]
-    return TelegramBot(cfg["token"], cfg["chat_id"], lambda send: Desk(paper, strategies, user, send))
+    return TelegramBot(cfg["token"], cfg["chat_id"], lambda send: Desk(paper, strategies, user, send, algos=algos))
 
 
 ENV_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env.local")

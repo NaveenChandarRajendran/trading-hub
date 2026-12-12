@@ -178,11 +178,10 @@ def test_entry_buys_at_the_ask_and_target_exits_at_the_bid(env):
     assert "LTP 100.00 · bid 99.50 / ask 100.50" in preview and "SL 80.00" in preview and "Target 140.00" in preview
     assert filled.startswith(P.PAPER_TAG) and "@ 100.50" in filled and "SL 80.50 · Target 140.50" in filled
     env.clock.now = at("09:25")
+    before = len(env.sent)
     opt(paper, 140.5, 139.8, 141.0)  # LTP reaches the target; the bid is below it
-    msg = env.sent[-1]
-    assert msg.startswith(P.PAPER_TAG) and "Target hit" in msg and "100.50 → exit 139.80" in msg
+    assert len(env.sent) == before  # no message of its own for a manual trade's exit (ADR 0018): it is in the summary
     gross = P.gross_pnl(100.5, 139.8, 75)
-    assert f"Gross +₹{gross:,.2f}" in msg
     rows = desk.trade_rows()
     assert rows[0]["reason"] == "TARGET" and rows[0]["gross"] == gross and rows[0]["net"] == round(gross - rows[0]["charges"], 2)
     assert rows[0]["charges"] > 0
@@ -191,9 +190,11 @@ def test_entry_buys_at_the_ask_and_target_exits_at_the_bid(env):
 def test_stop_loss_on_ltp_fills_at_the_bid(env):
     paper, desk = env.make()
     enter(paper, desk)
+    before = len(env.sent)
     opt(paper, 80.5, 79.9, 80.6)
-    assert "SL hit" in env.sent[-1] and "exit 79.90" in env.sent[-1] and "Gross −₹" in env.sent[-1]
-    assert desk.trade_rows()[0]["reason"] == "SL"
+    assert len(env.sent) == before
+    r = desk.trade_rows()[0]
+    assert r["reason"] == "SL" and r["exit"] == 79.9 and r["gross"] < 0
 
 
 def test_eod_square_off_at_1520(env):
@@ -204,8 +205,8 @@ def test_eod_square_off_at_1520(env):
     assert not env.sent
     env.clock.now = at("15:20")
     paper.tick_timer()
-    assert "EOD square-off" in env.sent[-1] and "exit 99.50" in env.sent[-1]
-    assert desk.trade_rows()[0]["reason"] == "EOD"
+    assert not env.sent  # squared off without a message of its own
+    assert desk.trade_rows()[0]["reason"] == "EOD" and desk.trade_rows()[0]["exit"] == 99.5
 
 
 def test_entries_blocked_outside_hours_and_previews_expire(env):
@@ -249,7 +250,7 @@ def test_restart_reloads_open_trades_and_keeps_watching(env):
     t, s = e.protection(ATM_CE)
     assert (t.price, s.trigger_price) == (140.5, 80.5)
     opt(paper2, 141.0, 140.0, 141.5)
-    assert "Target hit" in env.sent[-1]
+    assert desk2.trade_rows()[0]["reason"] == "TARGET"
 
 
 def test_token_expired_alert_once_and_summary_once(env):
@@ -265,8 +266,9 @@ def test_token_expired_alert_once_and_summary_once(env):
     env.clock.now = at("15:31")
     desk.tick()
     desk.tick()
-    sums = [m for m in env.sent if "day summary" in m]
-    assert len(sums) == 1 and "Trades 1 · wins 1 · losses 0" in sums[0]
+    sums = [m for m in env.sent if "Day summary" in m]
+    assert len(sums) == 1 and "Trades 1 · won 1 · lost 0" in sums[0]
+    assert "── Manual (Telegram strategy) ──" in sums[0] and "NIFTY 22800 CE +₹" in sums[0] and "(target) · bot" in sums[0]
 
 
 # ---------------------------------------------------------------- the transport: allowed chat only
@@ -314,13 +316,13 @@ ORDER_WORDS = ("/orders", "/super/orders", "/forever", "placeorder", "modify_ord
                "dhan_client", "import requests", "import httpx", "api.dhan.co", "killswitch")
 
 
-@pytest.mark.parametrize("module", ["telegram_bot.py", "telegram_desk.py", "paper_trading.py"])
+@pytest.mark.parametrize("module", ["telegram_bot.py", "telegram_desk.py", "paper_trading.py", "algo_alerts.py"])
 def test_the_bot_has_no_path_to_real_orders(module):
     src = open(os.path.join(HERE, module), encoding="utf-8").read().lower()
     assert not [w for w in ORDER_WORDS if w in src]
     imports = set(re.findall(r"^\s*(?:from|import)\s+([a-z_]+)", src, re.M))
     assert imports <= {"asyncio", "logging", "threading", "telegram", "paper_trading", "telegram_desk", "itertools",
-                       "datetime", "dhan_feed", "scalper_reports", "math", "re", "dataclasses"}
+                       "datetime", "dhan_feed", "scalper_reports", "math", "re", "dataclasses", "algo_alerts"}
 
 
 def test_create_app_starts_and_stops_the_bot_with_the_backend(env):

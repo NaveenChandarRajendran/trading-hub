@@ -70,6 +70,7 @@ class AlgoBroker:
         name, cap = account_name or cfg.ACCOUNT_NAME, cfg.CAPITAL if capital is None else capital
         self.account = store.active_account(name) or store.create_account(cap, clock(), name=name)
         self.engine, self.day, self.tags, self._unsaved = None, None, {}, []
+        self.listeners = []  # fn(broker, order dict, setup) per FILLED order: the Telegram alerts (algo_alerts.py)
         self.ensure_day(clock())
 
     def ensure_day(self, now):
@@ -92,6 +93,12 @@ class AlgoBroker:
                 if setup is not None and data["id"] not in self.tags:
                     self.tags[data["id"]] = setup
                 data.update(source="algo", setup=self.tags.get(data["id"], ""), variant=self.variant)
+                if data.get("status") == FILLED:
+                    for fn in self.listeners:
+                        try:
+                            fn(self, data, data["setup"])
+                        except Exception as e:  # an alert never stops a trade
+                            log.warning("algo fill listener: %s", e)
             self._unsaved.append((ev.kind, day, data))
         save = {"order": self.store.save_order, "trade": self.store.save_trade, "position": self.store.save_position}
         while self._unsaved:
