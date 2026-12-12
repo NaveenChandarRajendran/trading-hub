@@ -346,7 +346,7 @@ class OrbQuickService:
             price = self.broker.last_sell_price(sid)
         else:
             try:
-                price = self.broker.sell(sid, o["lots"], now, f"ORB Quick {o['name'].lower()} exit")
+                price = self.broker.sell(sid, o["lots"], now, f"ORB Quick {o['name'].lower()} exit: {a['reason']}")
             except Exception as e:
                 return L.on_exit_failed(self.state, str(e))
             if price is None:

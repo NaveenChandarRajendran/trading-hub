@@ -361,7 +361,7 @@ class OrbAlgoService:
             price = self.broker.last_sell_price(sid)
         else:
             try:
-                price = self.broker.sell(sid, o["lots"], now, f"ORB {name} exit")
+                price = self.broker.sell(sid, o["lots"], now, f"ORB {name} exit: {a['reason']}")
             except Exception as e:
                 return L.on_exit_failed(self.state, k, str(e))
             if price is None:

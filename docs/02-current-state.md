@@ -136,7 +136,31 @@ Landing page (`/`), at the top of the sidebar above Manual / Live. Run the backe
   feed. Trending OI is empty after midnight until the first snapshot (the tracker starts fresh each day).
   Backend refactor: `/api/quotes`, `/api/history` and `/api/trending-oi` bodies moved into shared helpers in `main.py`.
 
-## Telegram paper-trading bot — 1-Dec-2026 (`feature/telegram-paper-trading`, ADR 0015; not merged yet)
+## Telegram: algo alerts + one day summary — 12-Dec-2026 (`feature/telegram-algo-alerts`, ADR 0018)
+- What the bot sends on its own now:
+  - the entry and exit of every paper algo (ORB Quick, ORB Algo, Trending OI Algo, OI Breakout Algo), plus Trending
+    OI's adds and partial exits;
+  - the Dhan-token warning;
+  - **one day summary at 15:31**: the total, each algo with its trades and reasons, the manual Telegram strategy (bot
+    and app trades), and the month-to-date net.
+- Manual trades no longer get automatic SL / target / 15:20 messages; they show in the summary. Replies to `/entry`,
+  `/exit`, `/exitall`, `/pnl` and `/trades` are unchanged.
+- How it works:
+  - `AlgoBroker.listeners` fires on each FILLED order;
+  - `backend/algo_alerts.py` formats the live messages (sent 2 s after the fill) and builds the summary from the paper
+    store (`trades_between` / `orders` / `day_summary`, the same records as the P&L diary);
+  - `main.create_app` passes the four algos to the `Desk`.
+- Exit reasons:
+  - ORB and ORB Quick exit orders are tagged `"... exit: <reason>"` (a label only; rules unchanged);
+  - Trending OI tags already carry the reason; an engine square-off reads "Auto square-off HH:MM";
+  - the OI Breakout's reason comes from its closed trade.
+- Tests: `test_algo_alerts.py` (9: the hook on the real engine, entry / add / partial / exit / square-off texts, the
+  summary over the store, signals / off, a failing listener). `test_telegram.py` is updated: automatic exits are
+  silent, and the new summary is checked.
+- Limits: an algo in signals mode sends no live messages; nothing is sent while the backend is down; a restart after
+  15:45 skips that day's summary.
+
+## Telegram paper-trading bot — 1-Dec-2026 (`feature/telegram-paper-trading`, ADR 0015; live since 1-Dec)
 PAPER ONLY: trade from the phone into a manual strategy "Telegram" through the existing paper engine. It never places
 real orders: no Dhan order endpoint exists, and a guard test keeps the bot modules away from the Dhan client and HTTP
 libraries.
@@ -152,7 +176,8 @@ libraries.
   - `/exit`, `/exitall` and EOD sell at the bid.
 - Rules: entries 09:15–15:20 on trading days, square-off 15:20, one open trade per contract.
 - Messages: exits show entry → exit, gross, charges and net. There's a 15:31 day summary and a one-time Dhan token
-  expiry alert.
+  expiry alert. (Since 12-Dec, ADR 0018: only exits asked for with `/exit` / `/exitall` get a message, and the
+  summary covers every algo too.)
 - Files:
   - `backend/paper_trading.py` (pure: parsing, strikes, levels, texts);
   - `telegram_desk.py` (commands against `PaperService`; fills → messages);

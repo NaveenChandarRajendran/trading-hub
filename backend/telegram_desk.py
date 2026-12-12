@@ -1,6 +1,8 @@
 """
 telegram_desk.py - the Telegram paper desk (ADR 0015): runs /entry, /exit, /exitall, /pnl, /trades against the PAPER
-engine (paper_api.PaperService) of one manual strategy named "Telegram", and turns the engine's fills into messages.
+engine (paper_api.PaperService) of one manual strategy named "Telegram". Messages it sends on its own (ADR 0018):
+the paper algos' entries / exits (algo_alerts.py), the Dhan-token warning and one day summary at 15:31; a manual trade's
+exit is only reported when /exit or /exitall asked for it (SL / target / 15:20 exits show in the summary).
 No Telegram library here (telegram_bot.py is the transport) and no Dhan client: prices come from the paper service's
 live feed (read-only market data) and orders go ONLY to the in-memory paper engine. PAPER ONLY, never real orders.
 
@@ -11,8 +13,9 @@ One open trade per contract: the engine keeps one position (and one SL / target 
 import itertools
 import logging
 import threading
-from datetime import time
+from datetime import datetime, time
 
+import algo_alerts
 import paper_trading as P
 from dhan_feed import to_book
 from scalper_reports import round_trips
@@ -36,9 +39,10 @@ class DeskError(Exception):
 
 
 class Desk:
-    def __init__(self, paper, strategies, user, send, clock=None):
+    def __init__(self, paper, strategies, user, send, clock=None, algos=()):
         """paper: PaperService; strategies: strategies.Strategies; user: the auth User the trades belong to;
-        send(text, buttons=None): posts a message to the allowed chat (non-blocking)."""
+        send(text, buttons=None): posts a message to the allowed chat (non-blocking);
+        algos: [{"name", "account", "service", "mode"}] the paper algos to report (algo_alerts.py), in summary order."""
         self.paper, self.strategies, self.user, self.send = paper, strategies, user, send
         self.clock = clock or paper.clock
         self.quotes = {}  # (segment, security id) -> {"ltp", "bid", "ask"}
@@ -48,6 +52,9 @@ class Desk:
         self._wanted = set()  # option keys a preview asked for
         self._summary_day = None
         self._token_alerted = False
+        self._asked = set()  # security ids whose exit /exit or /exitall asked for: their fill is replied to
+        self.algos = list(algos)
+        self.alerts = algo_alerts.AlgoAlerts(self.algos, send, self.clock)
         self.strategy = self._strategy()
         self.book = paper.set_rules(self.strategy, square_off=SQUARE_OFF, target_on_ltp=True)
         paper.listeners.append(self.on_packet)
@@ -186,15 +193,19 @@ class Desk:
         sid = next((s for m, s, _ in rows if m == n), None)
         if sid is None:
             return f"{P.PAPER_TAG}: no open trade #{n}. See /pnl."
+        self._asked.add(sid)
         try:
             self.paper.exit_position(self._book(), sid, source=SOURCE)
         except Exception as ex:
+            self._asked.discard(sid)
             return f"{P.PAPER_TAG}: could not exit #{n}: {ex}"
         return None  # the fill message comes from on_event
 
     def exit_all(self):
-        if not self._open():
+        rows = self._open()
+        if not rows:
             return f"{P.PAPER_TAG}: no open trades."
+        self._asked.update(s for _, s, _ in rows)
         try:
             self.paper.exit_all(self._book(), source=SOURCE)
         except Exception as ex:
@@ -262,6 +273,10 @@ class Desk:
         pos = book.engine.positions.get(sid)
         if pos is not None and pos.open_qty > 0:
             return  # a partial sell from the web pages; the trade is still open
+        self._wanted.discard((FNO, sid))
+        if sid not in self._asked:
+            return  # SL / target / 15:20 / an exit from the app: no message (it is in the 15:31 summary)
+        self._asked.discard(sid)
         rows = [r for r in self.trade_rows() if not r["open"] and r["contract"] == self._name(sid)]
         if not rows:
             return
@@ -269,7 +284,6 @@ class Desk:
         reason = P.exit_reason(data)
         self.send(P.exit_text(r["contract"], reason, r["qty"], r["entry"], r["exit"], r["gross"], r["charges"],
                               self._quote_of(sid)))
-        self._wanted.discard((FNO, sid))
 
     # ---------------------------------------------------------------- timer (desk thread, every few seconds)
     def tick(self, now=None):
@@ -286,8 +300,18 @@ class Desk:
         if (cal.is_trading_day(now) and SUMMARY_AT <= now.time() < SUMMARY_UNTIL
                 and self._summary_day != now.date()):
             self._summary_day = now.date()
-            self.send(P.summary_text(now.date().isoformat(), P.summary(self.trade_rows())))
+            self.send(self.day_summary(now.date().isoformat()))
+        self.alerts.flush(now)
         self._sync_feed()
+
+    def day_summary(self, day):
+        """The 15:31 message: every paper algo + this Telegram strategy (bot and app trades) + the month so far."""
+        store = self.paper.store
+        mine = [a["id"] for a in store.accounts() if a.get("strategy_id") == self.strategy["id"]]
+        cal = self.paper.calendar
+        return algo_alerts.day_summary(store, day, self.algos, mine,
+                                       lambda sid: algo_alerts.contract_of(self.paper._instrument(sid), sid),
+                                       lambda d: cal.is_trading_day(datetime.combine(d, time(12, 0))))
 
 
 def now_min(now):
