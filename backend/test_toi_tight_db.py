@@ -13,8 +13,9 @@ from main import strategy_live
 from store import IST, PaperPgStore, PgStore
 from strategies import ensure_algo_strategy
 from toi_algo_replay import Replay
-from toi_algo_service import ToiAlgoService
 from toi_algo_store import PgToiStore
+from toi_tight_service import ToiTightService
+from toi_tight_store import PgTightStore
 
 DSN = os.getenv("TEST_DATABASE_URL")
 pytestmark = pytest.mark.skipif(not DSN, reason="set TEST_DATABASE_URL to run the Postgres Tight Exits tests")
@@ -37,7 +38,7 @@ def pg():
 
 
 def tight(**kw):
-    return ToiAlgoService(**kw, config=T)
+    return ToiTightService(**kw)
 
 
 def test_own_tables_settings_strategy_and_restart(pg):
@@ -48,7 +49,7 @@ def test_own_tables_settings_strategy_and_restart(pg):
     st = paper.strategy(sid)
     assert (st["name"], st["kind"], st["capital"]) == (T.STRATEGY_NAME, "algo", 500000.0)
 
-    toi = PgToiStore(pg, prefix=T.TABLE_PREFIX, slug=T.SLUG)
+    toi = PgTightStore(pg)
     r = Replay(DAY, make=tight, store=paper, toi_store=toi)
     r.svc.set_settings({"timeStopMin": 50}, who="naveen")
     r.run(until="11:40")
@@ -80,8 +81,3 @@ def test_own_tables_settings_strategy_and_restart(pg):
         cur.execute("SELECT count(*) FROM toi_algo_events")
         assert cur.fetchone()[0] == classic_events
     r.close()
-
-
-def test_unknown_prefix_is_refused(pg):
-    with pytest.raises(ValueError):
-        PgToiStore(pg, prefix="toi_algo; DROP TABLE x")

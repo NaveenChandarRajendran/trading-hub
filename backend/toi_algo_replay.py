@@ -80,11 +80,16 @@ class Paper:
 
 
 class Replay:
-    def __init__(self, day, settings=None, make=None, store=None, toi_store=None):
+    def __init__(self, day, settings=None, make=None, store=None, toi_store=None, data=None, path="updown", stored=False):
         """settings: overrides saved in the algo's settings store (as the page would); make(**kw) -> service
         (default ToiAlgoService) so another profile can be replayed on the same harness; store: share another replay's
-        paper store (two algos' accounts side by side); toi_store: the algo's records store (default in memory)."""
-        self.px, self.db = load(day)
+        paper store (two algos' accounts side by side); toi_store: the algo's records store (default in memory).
+        data: (prices, records) instead of the fixtures (scripts/toi_research.py); path: how a minute is walked -
+        "updown" (low first on an up candle, the golden test's) or "nearer" (open -> the extreme nearer the open ->
+        the other extreme -> close); stored: decide on the algo's stored 3-minute candles and indicator values
+        (records["candles"], toi_algo_candles) instead of computing them from the 1-minute history."""
+        self.px, self.db = data if data is not None else load(day)
+        self.path, self.stored = path, stored
         self.day, self.expiry = day, self.px["expiry"]
         self.now = datetime.fromisoformat(f"{day}T09:14:00").replace(tzinfo=IST)
         self.tmp = tempfile.mkdtemp()
@@ -95,19 +100,45 @@ class Replay:
         self.inst = Instruments(self.expiry, self.px["options"], self.px.get("lotSize") or 65)
         self.opt = {sid_of(*k.split("-")): {c["time"]: c for c in rows} for k, rows in self.px["options"].items()}
         start = int(self.now.replace(hour=9, minute=15).timestamp())
-        self.index = [c for c in self.px["index"] if c["time"] >= start]
-        warm = [c for c in self.px["index"] if c["time"] < start]
-        self.fut = {c["time"]: c for c in self.px["future"]["candles"]}
+        end = int(self.now.replace(hour=15, minute=30).timestamp())
+        self.index = [c for c in self.px["index"] if start <= c["time"] < end]
+        warm = [] if stored else [c for c in self.px["index"] if c["time"] < start]
+        fut = self.px.get("future") or {"expiry": None, "candles": []}
+        self.fut = {} if stored else {c["time"]: c for c in fut["candles"]}
         fut_warm = [c for t, c in sorted(self.fut.items()) if t < start]
         self.last_close = {}
         data = ToiData(expiries=lambda: [self.expiry], chain=self.chain, trending_rows=self.trending_rows,
                        intraday=lambda: [dict(c) for c in warm], future_intraday=lambda s: [dict(c) for c in fut_warm],
-                       futures=lambda: [{"securityId": FUT_ID, "symbol": "NIFTY", "expiry": self.px["future"]["expiry"]}],
+                       futures=lambda: [{"securityId": FUT_ID, "symbol": "NIFTY", "expiry": fut["expiry"]}] if fut["expiry"] else [],
                        levels=lambda d: dict(self.db["levels"]) if self.db.get("levels") else None,
                        token_expired=lambda: False)
         kw = dict(store=self.store, toi_store=self.toi, paper=Paper(), instruments=self.inst, data=data,
                   clock=lambda: self.now, mode="paper", holidays=set())
         self.svc = (make or ToiAlgoService)(**kw)
+        if stored:
+            self.svc.indicators = self.stored_indicators
+
+    def stored_indicators(self, end):
+        """The live algo's own 3-minute candle and indicator values (toi_algo_candles) for the candle ending at `end`,
+        or None when it wasn't stored (that candle is then not evaluated, as a missing live candle)."""
+        e = int(end.timestamp())
+        step = int(self.svc.settings()["candleMin"]) * 60
+        rows = [c for c in self.db["candles"] if c["time"] < e]
+        if not rows or rows[-1]["time"] != e - step:
+            return None
+        five = [{k: c[k] for k in ("time", "open", "high", "low", "close")} for c in rows]
+        last = rows[-1]
+        st = {"value": last["supertrend"], "up": last["st_up"]} if last["supertrend"] is not None else None
+        return {"five": five, "candle": five[-1], "st": st, "rsi": last["rsi"], "vwapFuture": last["vwap_future"],
+                "basis": last["basis"], "vwap": last["vwap"]}
+
+    def walk(self, c):
+        """The four prices of a minute in order: open, two extremes, close (see path)."""
+        if self.path == "nearer":
+            first = "high" if abs(c["high"] - c["open"]) <= abs(c["open"] - c["low"]) else "low"
+        else:
+            first = "low" if c["close"] >= c["open"] else "high"
+        return ["open", first, "low" if first == "high" else "high", "close"]
 
     # ---------------------------------------------------------------- data callbacks
     def chain(self, expiry):
@@ -137,11 +168,10 @@ class Replay:
                 break
             if c["time"] in self.fut:
                 self.svc.fut_minutes[c["time"]] = dict(self.fut[c["time"]])
-            up = c["close"] >= c["open"]
-            path = [("open", 0), ("low" if up else "high", 20), ("high" if up else "low", 35), ("close", 50)]
+            path = list(zip(self.walk(c), (0, 20, 35, 50)))
             for i, (field, sec) in enumerate(path):
                 self.now = t0 + timedelta(seconds=sec)
-                self.books(c["time"], i)
+                self.books(c["time"], i, field)
                 self.svc.on_packet({"kind": "ticker", "segment": "IDX_I", "security_id": 13, "ltp": c[field]}, self.now)
                 if sec == 0:
                     self.at(self.now)
@@ -157,14 +187,19 @@ class Replay:
         self.now = t
         self.svc.tick(t)
 
-    def books(self, minute, i):
-        """The watched options' books at the i-th point of their own minute candle."""
+    def books(self, minute, i, index_field=None):
+        """The watched options' books at the i-th point of their minute candle. "nearer" path: paired with the index
+        (a CE at its high when NIFTY is at its high, a PE at its low); "updown": each option's own walk."""
         for s in list(self.svc.watch_ids):
             c = self.opt.get(s, {}).get(minute)
             if not c:
                 continue
-            up = c["close"] >= c["open"]
-            p = [c["open"], c["low"] if up else c["high"], c["high"] if up else c["low"], c["close"]][i]
+            if self.path == "nearer" and index_field:
+                ce = s % 10 == 1
+                field = index_field if ce or index_field in ("open", "close") else ("low" if index_field == "high" else "high")
+                p = c[field]
+            else:
+                p = c[self.walk(c)[i]]
             self.last_close[s] = c["close"] if i == 3 else p
             depth = [{"bid_qty": 5000, "ask_qty": 5000, "bid_orders": 1, "ask_orders": 1,
                       "bid_price": max(0.05, round(p - 0.05, 2)), "ask_price": round(p + 0.05, 2)}]

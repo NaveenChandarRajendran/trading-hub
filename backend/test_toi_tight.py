@@ -1,4 +1,4 @@
-"""Trending OI Algo – Tight Exits (toi_tight_config.py, toi_algo_logic tight_*, ADR 0019). Each exit rule's trigger
+"""Trending OI Algo – Tight Exits (toi_tight_config.py, toi_tight_logic.py, toi_tight_service.py, ADR 0019). Each exit rule's trigger
 and its "not yet" case, risk sizing (2 lots / 1 lot / skip / half risk), no averaging, the pyramiding risk guard on the
 nearest stop, the ladder never loosening, the 1-lot path, which exits block a direction, day / week stops (own account
 only, kept over a restart), exitProfile config-only, restart of the new fields, and the 2026-12-14 PE trade."""
@@ -8,11 +8,11 @@ from datetime import datetime, timedelta
 
 import pytest
 
-import toi_algo_logic as L
+import toi_tight_logic as L
 import toi_tight_config as T
 from store import IST
 from toi_algo_replay import SCEN, Replay
-from toi_algo_service import ToiAlgoService
+from toi_tight_service import ToiTightService
 
 DAY = "2026-12-14"
 S = {**T.DEFAULTS, "exitProfile": "tight"}
@@ -258,7 +258,7 @@ def test_the_14_dec_pe_trade_under_the_new_rules():
 
 # ---------------------------------------------------------------- the service: replay, config-only profile, limits
 def tight(**kw):
-    return ToiAlgoService(**kw, config=T)
+    return ToiTightService(**kw)
 
 
 def test_the_tight_profile_replays_14_dec_and_the_classic_golden_is_untouched():
@@ -279,8 +279,8 @@ def test_exit_profile_is_config_only():
         assert r.svc.settings()["exitProfile"] == "tight"
         with pytest.raises(ValueError, match="unknown setting"):
             r.svc.set_settings({"exitProfile": "classic"})
-        import algo_adapters
-        assert "exitProfile" not in {f["key"] for f in algo_adapters.toi_tight_fields()}
+        import toi_tight_adapter
+        assert "exitProfile" not in {f["key"] for f in toi_tight_adapter.toi_tight_fields()}
         assert "exitProfile" not in T.DEFAULTS
     finally:
         r.close()
@@ -327,8 +327,8 @@ def test_restart_keeps_the_new_fields_and_the_halts():
         o = r.svc.state["open"]
         assert o["lockStep"] == 1 and o["premStop"] and o["timeStopAt"] and o["timeOk"]
         saved = r.toi.state(DAY)
-        again = ToiAlgoService(store=r.store, toi_store=r.toi, paper=r.svc.paper, instruments=r.inst, data=r.svc.data,
-                               clock=lambda: r.now, mode="paper", holidays=set(), config=T)
+        again = ToiTightService(store=r.store, toi_store=r.toi, paper=r.svc.paper, instruments=r.inst, data=r.svc.data,
+                                clock=lambda: r.now, mode="paper", holidays=set())
         again.tick(r.now)
         o2 = again.state["open"]
         for k in ("profile", "tight", "lockStep", "stopKind", "mfe", "premStop", "trailOn", "trailHigh", "timeStopAt", "timeOk"):
@@ -344,9 +344,9 @@ def test_routes_status_shows_the_tight_exits_and_refuse_the_profile():
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
-    import algo_adapters
     import algos_api
-    import toi_algo_api
+    import toi_tight_api
+    from toi_tight_adapter import ToiTightAdapter
     from store import PaperJsonStore
     from test_algo_service import signed_in
     tmp = tempfile.mkdtemp()
@@ -355,8 +355,8 @@ def test_routes_status_shows_the_tight_exits_and_refuse_the_profile():
     r = Replay(DAY, make=tight, store=store).run(until="11:40")
     try:
         app = signed_in(FastAPI(), None)
-        toi_algo_api.register(app, r.svc, prefix="/api/toi-tight")
-        algos_api.register(app, {T.SLUG: algo_adapters.ToiTightAdapter(r.svc)})
+        toi_tight_api.register(app, r.svc)
+        algos_api.register(app, {T.SLUG: ToiTightAdapter(r.svc)})
         c = TestClient(app)
         st = c.get("/api/toi-tight/status").json()
         tt = st["tight"]
@@ -379,3 +379,53 @@ def test_routes_status_shows_the_tight_exits_and_refuse_the_profile():
     finally:
         r.close()
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- settings: off paths, the stop cap, skip instead of size-down
+def test_premium_stop_0_is_off():
+    st = trade(premiumStopPct=0)
+    assert st["open"]["premStop"] is None
+    assert reason(tick(st, 25990.0, "10:30:00", 1.0)) is None  # the option collapses: no premium exit
+    lots, text = L.size_lots({**S, "premiumStopPct": 0}, 65, 0.6, 102.85, 130.0, 0.0)
+    assert "premium stop off" in text and lots == 1  # 65 x 0.6 x 102.85 = 4,011.15 per lot -> 1
+    assert L.premium_stop_loss(st["open"], 140.0, 1, 65) == float("inf")  # adds: the index stop alone counts
+
+
+def test_time_stop_0_is_off():
+    st = trade(timeStopMin=0)
+    assert st["open"]["timeStopAt"] is None
+    assert reason(tick(st, 25935.0, "14:00:00", 131.0)) is None  # never 0.5R in favour, hours later: no time stop
+
+
+def test_skip_instead_of_size_down():
+    lots, text = L.size_lots({**S, "riskSkipNotSizeDown": True}, 65, 0.6, 102.85, 200.0, 0.0)
+    assert lots == 0 and "skipped (no size-down)" in text  # 2 lots don't fit: skipped, not 1 lot
+    lots, _ = L.size_lots({**S, "riskSkipNotSizeDown": True}, 65, 0.6, 102.85, 130.0, 0.0)
+    assert lots == 2  # 2 lots fit: taken as usual
+    assert L.size_lots(S, 65, 0.6, 102.85, 200.0, 0.0)[0] == 1  # default: size down
+
+
+def test_max_stop_pts_caps_the_index_stop_and_0_is_no_cap():
+    capped = Replay(DAY, make=tight, settings={"maxStopPts": 50.0}).run(until="10:20")
+    plain = Replay(DAY, make=tight).run(until="10:20")
+    try:
+        o, p = capped.svc.state["open"], plain.svc.state["open"]
+        assert o["stop"]["price"] == round(o["entrySpot"] + 50.0, 2) and o["risk"] == 50.0  # PE: entry + 50, nearer than the day high
+        assert p["stop"]["price"] > o["stop"]["price"] and p["risk"] > 100  # no cap: the day high (104 pts away)
+        assert any("capped at 50 pts; day high" in e["message"] for e in capped.events() if e["type"] == "entry")
+        assert o["initialStop"] == o["stop"]["price"] and o["stopKind"] == "index"  # the capped stop is the index stop
+    finally:
+        capped.close()
+        plain.close()
+
+
+def test_the_new_settings_are_fields_and_accept_0():
+    from algo_settings import check
+    from toi_tight_adapter import toi_tight_fields
+    fields = {f["key"]: f for f in toi_tight_fields()}
+    assert fields["riskSkipNotSizeDown"]["kind"] == "bool" and fields["maxStopPts"]["default"] == 0.0
+    assert check(toi_tight_fields(), {"premiumStopPct": 0, "timeStopMin": 0, "maxStopPts": 64.1,
+                                                    "riskSkipNotSizeDown": True}) == {
+        "premiumStopPct": 0, "timeStopMin": 0, "maxStopPts": 64.1, "riskSkipNotSizeDown": True}
+    assert (T.DEFAULTS["premiumStopPct"], T.DEFAULTS["timeStopMin"], T.DEFAULTS["maxStopPts"],
+            T.DEFAULTS["riskSkipNotSizeDown"]) == (25.0, 45, 0.0, False)  # defaults unchanged

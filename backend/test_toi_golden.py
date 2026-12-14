@@ -1,7 +1,9 @@
-"""Golden test: 2026-12-14 replayed through the CLASSIC Trending OI profile (toi_algo_replay.py: the real service on
-saved 1-minute history) must give exactly the decision log recorded in fixtures/scenarios/
-toi_2026-12-14_golden_classic.json. Recorded after the 15:15 square-off fix (14-Dec-2026); any later change to the
-classic algo's behaviour - entries, adds, exits, messages - shows up here."""
+"""Golden test: 2026-12-14 replayed through the CLASSIC Trending OI Algo (toi_algo_replay.py: the real
+toi_algo_service.ToiAlgoService on saved 1-minute history) must give exactly the decision log in
+fixtures/scenarios/toi_2026-12-14_golden_classic.json. That file is the classic algo's behaviour on naveen-dev before
+the Tight Exits work (e4cb5ea): regenerated from a clean checkout of e4cb5ea, byte-identical. Nothing for Tight Exits
+may change it (ADR 0019: the classic algo's code is untouched).
+"""
 import json
 import os
 

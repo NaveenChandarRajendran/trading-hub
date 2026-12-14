@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { TightView } from '../../trending-oi/logic/api';
+import type { TightView } from './api';
 import { lossUsed, nearestText, stopName, timeStopText } from './view';
 
 const base: TightView = {

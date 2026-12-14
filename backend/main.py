@@ -238,10 +238,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             check_token=getattr(tracker.client, "check_token", None)),
             clock=paper.clock, mode=algo_mode)
 
-    toi = tight = None
-    want_toi = toi_mode in ("paper", "signals")
-    want_tight = toi_tight_mode in ("paper", "signals")  # Trending OI Algo – Tight Exits (ADR 0019)
-    if paper and (want_toi or want_tight) and getattr(paper.store, "pg", None) is not None:
+    toi = None
+    if paper and toi_mode in ("paper", "signals") and getattr(paper.store, "pg", None) is not None:
         from toi_algo_service import ToiAlgoService, ToiData
         from toi_algo_store import PgToiStore
 
@@ -261,30 +259,37 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             entry, _cached = tracker.chains.get("NIFTY", expiry)
             return {"spot": entry.chain["spot"], "oc": entry.chain["oc"], "lotSize": lot_size("NIFTY", expiry)}
 
-        hist_cache, hist_lock = {}, threading.Lock()
-
-        def shared_history(future_id=None):
-            """Dhan history asked by both Trending OI algos at their start / restart: one call per minute and contract,
-            so the second algo never doubles the rate-limited history requests."""
-            key = (future_id, datetime.now(IST).strftime("%Y-%m-%d %H:%M"))
-            with hist_lock:
-                if key not in hist_cache:
-                    if len(hist_cache) > 8:
-                        hist_cache.clear()
-                    hist_cache[key] = toi_history(future_id)
-                return [dict(c) for c in hist_cache[key]]
-
-        toi_data = ToiData(  # one data source for both algos: same feed values, caches and history (no 2nd Dhan load)
+        toi = ToiAlgoService(paper.store, PgToiStore(paper.store.pg), paper, paper.instruments, ToiData(
             expiries=lambda: get_expiries("NIFTY"), chain=toi_chain, trending_rows=toi_trending,
-            intraday=lambda: shared_history(), future_intraday=lambda sid: shared_history(sid),
+            intraday=lambda: toi_history(), future_intraday=lambda sid: toi_history(sid),
             futures=lambda: paper.instruments.futures() if hasattr(paper.instruments, "futures") else [],
-            levels=toi_levels, token_expired=lambda: tracker.client.token_expired)
-        if want_toi:
-            toi = ToiAlgoService(paper.store, PgToiStore(paper.store.pg), paper, paper.instruments, toi_data,
-                                 clock=paper.clock, mode=toi_mode)
-        if want_tight:
-            tight = ToiAlgoService(paper.store, PgToiStore(paper.store.pg, prefix=tight_cfg.TABLE_PREFIX, slug=tight_cfg.SLUG),
-                                   paper, paper.instruments, toi_data, clock=paper.clock, mode=toi_tight_mode, config=tight_cfg)
+            levels=toi_levels, token_expired=lambda: tracker.client.token_expired), clock=paper.clock, mode=toi_mode)
+
+    tight = None  # Trending OI Algo – Tight Exits (ADR 0019): its own service, store and data calls
+    if paper and toi_tight_mode in ("paper", "signals") and getattr(paper.store, "pg", None) is not None:
+        from toi_algo_service import ToiData
+        from toi_tight_service import ToiTightService
+        from toi_tight_store import PgTightStore
+
+        def tight_history(future_id=None):
+            sessions = recent_sessions(datetime.now(IST).date())
+            frm, to = f"{sessions[0]} 09:15:00", f"{sessions[-1] + timedelta(days=1)} 09:15:00"  # toDate is exclusive
+            return parse_intraday(tracker.client.intraday("NIFTY", frm, to, future_id=future_id))
+
+        def tight_levels(day):
+            row = paper.store.algo_levels(day).get("NIFTY")
+            return {k: v for k, v in row["levels"].items()} if row else None
+
+        def tight_chain(expiry):
+            entry, _cached = tracker.chains.get("NIFTY", expiry)
+            return {"spot": entry.chain["spot"], "oc": entry.chain["oc"], "lotSize": lot_size("NIFTY", expiry)}
+
+        tight = ToiTightService(paper.store, PgTightStore(paper.store.pg), paper, paper.instruments, ToiData(
+            expiries=lambda: get_expiries("NIFTY"), chain=tight_chain,
+            trending_rows=lambda interval: trending_oi_body("NIFTY", get_expiries("NIFTY")[0], interval)["rows"],
+            intraday=lambda: tight_history(), future_intraday=lambda sid: tight_history(sid),
+            futures=lambda: paper.instruments.futures() if hasattr(paper.instruments, "futures") else [],
+            levels=tight_levels, token_expired=lambda: tracker.client.token_expired), clock=paper.clock, mode=toi_tight_mode)
 
     def orb_history():  # from 09:00: from 09:15:00 Dhan leaves out the first day's 09:15 candle; toDate is exclusive
         sessions = recent_sessions(datetime.now(IST).date())
@@ -564,8 +569,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         toi_algo_api.register(app, toi)
         app.state.toi_algo = toi
     if tight:
-        import toi_algo_api
-        toi_algo_api.register(app, tight, prefix="/api/toi-tight")
+        import toi_tight_api
+        toi_tight_api.register(app, tight)
         app.state.toi_tight = tight
     if algo or toi or orb or orbq or tight:  # the Algos hub: one API shape over every algo (algos_api.py, adapters in algo_adapters.py)
         import algo_adapters
@@ -578,7 +583,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         if toi:
             adapters["trending-oi"] = algo_adapters.ToiAdapter(toi)
         if tight:
-            adapters[tight_cfg.SLUG] = algo_adapters.ToiTightAdapter(tight)
+            from toi_tight_adapter import ToiTightAdapter
+            adapters[tight_cfg.SLUG] = ToiTightAdapter(tight)
         if orb:
             adapters["orb"] = algo_adapters.OrbAdapter(orb)
             app.state.orb_algo = orb
