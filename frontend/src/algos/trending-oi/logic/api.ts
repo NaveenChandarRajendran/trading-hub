@@ -36,9 +36,25 @@ export interface ToiStatus {
   trades: ClosedTrade[];
   tradesToday: number;
   stopped: Side[];
+  tight?: TightView; // Trending OI Algo – Tight Exits only (/api/toi-tight/status)
+}
+
+/** Tight Exits on the Overview: every stop of the open trade (away = option rupees to it), the nearest one, R, lots,
+ *  the time-stop deadline (null once 0.5R was reached), the day / week loss vs the limits and the halts. */
+export type TightStopKind = 'index' | 'lock' | 'premium' | 'breakeven' | 'trail';
+export interface TightStop { kind: TightStopKind; label: string; away: number | null }
+export interface TightView {
+  day: { pnl: number; limit: number; halt: string | null };
+  week: { net: number | null; limit: number; halt: string | null };
+  riskPerTrade: number; protectAt: number;
+  stops: TightStop[]; nearest: TightStopKind | null;
+  r?: number; lots?: number; lockStep?: number; mfe?: number; timeStopAt?: string | null; partialDone?: boolean;
 }
 
 /** The Overview's live status (/api/toi-algo/status); everything else comes from the hub API (src/algos/api.ts). */
 export const toiApi = {
   status: (signal?: AbortSignal) => getJson<ToiStatus>(API_BASE, '/api/toi-algo/status', signal),
 };
+
+/** The same status for another Trending OI profile's routes (prefix '/api/toi-tight' for Tight Exits). */
+export const toiStatusAt = (prefix: string) => (signal?: AbortSignal) => getJson<ToiStatus>(API_BASE, `${prefix}/status`, signal);

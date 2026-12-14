@@ -181,6 +181,8 @@ class AlgoAlerts:
             broker = getattr(a.get("service"), "broker", None)
             if broker is not None and a.get("mode") == "paper" and hasattr(broker, "listeners"):
                 broker.listeners.append(lambda b, order, setup, a=a: self.on_fill(a, b, order, setup))
+            if a.get("mode") == "paper" and isinstance(getattr(a.get("service"), "alert_listeners", None), list):
+                a["service"].alert_listeners.append(lambda _name, text: self.send(f"{PAPER_TAG} · {text}"))
 
     def on_fill(self, algo, broker, order, setup):
         """Called by AlgoBroker for every FILLED order (on the algo's thread): note what the engine says now."""

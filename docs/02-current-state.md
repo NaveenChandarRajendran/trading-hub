@@ -136,6 +136,59 @@ Landing page (`/`), at the top of the sidebar above Manual / Live. Run the backe
   feed. Trending OI is empty after midnight until the first snapshot (the tracker starts fresh each day).
   Backend refactor: `/api/quotes`, `/api/history` and `/api/trending-oi` bodies moved into shared helpers in `main.py`.
 
+## Trending OI Algo – Tight Exits — 14-Dec-2026 (`feature/toi-tight-exits`, ADR 0019; not merged)
+- **What it is:** a second paper algo with the Trending OI Algo's entries and new exits (rules:
+  `docs/strategies/trending-oi-algo-tight.md`).
+  - Exits: premium stop −25 %, risk sizing (₹5,000 per trade), no averaging, a profit-lock ladder, half out at 1R or
+    the first level, the rest at the second level or 2.5R, a premium trail of −20 %, a 45-minute time stop.
+  - Limits: a day stop at −₹6,000 (exits all), a week stop at −₹10,000, half risk after +₹8,000.
+- **Its own records:** strategy and account "Trending OI Algo – Tight Exits" (₹5,00,000), tables `toi_tight_*`,
+  settings slug `trending-oi-tight`, env `TOI_TIGHT_MODE` (paper by default).
+- **Code:**
+  - `toi_tight_config.py`;
+  - tight branches in `toi_algo_logic.py` (only for trades with `profile: "tight"`);
+  - `ToiAlgoService(config=…)`, `PgToiStore(prefix, slug)`, `toi_algo_api.register(prefix=…)`;
+  - `algo_adapters.ToiTightAdapter`;
+  - `main.py` wiring (one shared `ToiData`, with history memoised per minute);
+  - frontend `src/algos/trending-oi-tight/`.
+- **Replay:** `toi_algo_replay.py` runs the real service over saved 1-minute history (fixtures from
+  `scripts/fetch_toi_scenario.py`).
+  - `test_toi_golden.py`: the classic profile's 14-Dec decision log must stay identical.
+  - `test_toi_tight.py` (25), including the 14-Dec PE trade: 11:32 breakeven, 12:05 half at 1R, 12:30 premium trail,
+    +₹8,619.
+  - `test_toi_tight_db.py` (Postgres).
+- **See it locally:** start the backend as usual (it creates the strategy, account and tables), then open
+  Algos → "Trending OI – Tight Exits".
+- **Limits:**
+  - the replay plays each minute as open / extremes / close, so the exact times can differ from live ticks by
+    seconds;
+  - history has no delta, so sizing in replays uses the 0.6 fallback;
+  - the Overview's "₹ away" for the index stop is delta-estimated.
+
+## Trending OI Algo: the 15:15 square-off bug (reports) — 14-Dec-2026 (`feature/toi-tight-exits`)
+- **Bug.** On 26-Nov, 30-Nov, 10-Dec and 11-Dec a NIFTY tick at 15:15:00 sent the algo's own square-off exit just
+  as the paper engine stopped taking orders. The order error skipped the close, the engine's own square-off sold the
+  option, and the trade stayed "open" in `toi_algo_state`. Reports, win rate and the daily summary therefore showed
+  0 won / 0 lost on those days. The account's P&L was right all along.
+- **Fix** (`toi_algo_service._act`, shared by every Trending OI profile):
+  - an exit at or after the engine's square-off goes through the engine's square-off;
+  - an account that is already flat closes the trade from the engine's last sell (P&L from the paper fills,
+    `AlgoBroker.round_trip`);
+  - any exit or partial error clears `exiting` / `partialPending`, logs an error (once a minute), sends one Telegram
+    alert per trade, and retries on the next tick, so the stop keeps being checked;
+  - a trade still open at 15:16 is logged and alerted once;
+  - a restart fills in the P&L from the fills;
+  - add and entry order errors are dropped cleanly.
+
+  No trading decision changes.
+- **Repair of the stored days:** `backend/scripts/backfill_toi_closed.py`.
+  - `--dry-run` prints each day's trade, the rebuilt exit and the P&L against the account's realized P&L.
+  - Without it, it first backs up the rows to `backend/data/backups/`, then fixes the state and the summary's
+    wins / losses.
+  - It only touches finished days, refuses a day that doesn't add up, and is idempotent.
+  - Naveen runs it.
+- Tests: `test_toi_exit_fix.py` (7) and `test_toi_backfill.py` (3).
+
 ## Telegram: algo alerts + one day summary — 12-Dec-2026 (`feature/telegram-algo-alerts`, ADR 0018)
 - What the bot sends on its own now:
   - the entry and exit of every paper algo (ORB Quick, ORB Algo, Trending OI Algo, OI Breakout Algo), plus Trending

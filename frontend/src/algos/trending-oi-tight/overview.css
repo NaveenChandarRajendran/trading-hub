@@ -1,0 +1,6 @@
+/* Trending OI Algo – Tight Exits: the Exits & limits card (inside .ds.toi from the Trending OI Overview). Tokens only. */
+.ds.toi .tight .tight-stop-row { display: contents; }
+.ds.toi .tight .tight-stop-row > span { color: var(--text-3); padding-left: var(--sp-3); }
+.ds.toi .tight .tight-nearest { color: var(--warn); }
+.ds.toi .tight .warn { color: var(--warn); }
+.ds.toi .tight .down { color: var(--down); }

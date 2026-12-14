@@ -143,6 +143,23 @@ class AlgoBroker:
         start = next((i for i, t in enumerate(ids) if t.order_id == order_id), None)
         return round(sum(t.charges.total for t in ids[start:]), 2) if start is not None else 0.0
 
+    def round_trip(self, security_id, since="00:00"):
+        """Today's first complete round trip in security_id that started at or after `since` ("HH:MM"): its gross P&L
+        (sell value - buy value), charges, last sell price and time ("HH:MM"). None if there is none."""
+        rt = None
+        for t in sorted((t for t in self.engine.trades if t.security_id == security_id), key=lambda t: (t.time, t.id)):
+            if rt is None:
+                if t.side != BUY or t.time.strftime("%H:%M") < since:
+                    continue
+                rt = {"qty": 0, "buy": 0.0, "sell": 0.0, "charges": 0.0}
+            rt["qty"] += t.qty if t.side == BUY else -t.qty
+            rt["buy" if t.side == BUY else "sell"] += t.value
+            rt["charges"] += t.charges.total
+            if rt["qty"] <= 0:
+                return {"pnl": round(rt["sell"] - rt["buy"], 2), "charges": round(rt["charges"], 2), "lastSell": t.price,
+                        "exitAt": t.time.strftime("%H:%M")}
+        return None
+
     def last_sell_price(self, security_id):
         sells = [t for t in self.engine.trades if t.security_id == security_id and t.side != BUY]
         return sells[-1].price if sells else None
