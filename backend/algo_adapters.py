@@ -108,10 +108,12 @@ def toi_tight_fields():
     extra = [
         _f("Adds", "averagingEnabled", "Averaging (adds against me)"),
         _f("Size & limits", "riskPerTradeMax", "Risk per trade (₹)", min=100, max=1000000),
+        _f("Size & limits", "riskSkipNotSizeDown", "Skip a trade instead of sizing it down"),
+        _f("Entry & stop", "maxStopPts", "Index stop at most (pts, 0 = no cap)", max=1000),
         _f("Size & limits", "dayProfitProtect", "Half risk once the day's net reaches (₹)", max=10000000),
         _f("Size & limits", "dayLossExit", "Day stop: exit all at loss (₹)", min=100, max=10000000),
         _f("Size & limits", "weekLossStop", "Week stop: no entries at loss (₹)", min=100, max=10000000),
-        _f("Exits", "premiumStopPct", "Premium stop % below average", min=1, max=90),
+        _f("Exits", "premiumStopPct", "Premium stop % below average (0 = off)", max=90),
         _f("Exits", "beAtR", "Breakeven at (R)", min=0.1, max=20),
         _f("Exits", "lock1AtR", "Lock 1 at (R)", min=0.1, max=20),
         _f("Exits", "lock1R", "Lock 1: index stop to entry + (R)", max=20),
@@ -121,7 +123,7 @@ def toi_tight_fields():
         _f("Exits", "finalTargetR", "Rest out at (R) or the second level", min=0.1, max=50),
         _f("Exits", "premiumTrailPct", "Premium trail % below the high", min=1, max=90),
         _f("Exits", "timeStopR", "Time stop: needs (R) in favour", max=20),
-        _f("Exits", "timeStopMin", "Time stop: within (min)", min=1, max=375),
+        _f("Exits", "timeStopMin", "Time stop: within (min, 0 = off)", max=375),
     ]
     return toi_fields(d, extra)
 

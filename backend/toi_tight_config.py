@@ -32,8 +32,10 @@ DEFAULTS = {
     # size (rules 3, 11)
     "riskPerTradeMax": 5000.0,    # ₹: lots = min(entryLots, floor(this / est. loss per lot)); 0 lots -> no entry
     "dayProfitProtect": 8000.0,   # ₹: once the day's net reaches this, a new entry sizes on half riskPerTradeMax
+    "riskSkipNotSizeDown": False, # True: a trade that fits fewer than entryLots is skipped instead of sized down
+    "maxStopPts": 0.0,            # index stop = the nearer of the day low / high and entry -/+ this many points; 0 = no cap
     # stops (rules 2, 5)
-    "premiumStopPct": 25.0,       # exit all when the option LTP <= average x (1 - this %)
+    "premiumStopPct": 25.0,       # exit all when the option LTP <= average x (1 - this %); 0 = off
     "beAtR": 0.75,                # in favour by this many R: breakeven (option LTP <= average exits)
     "lock1AtR": 1.5,              # in favour by this many R: the index stop moves to entry + lock1R in favour
     "lock1R": 0.5,
@@ -45,7 +47,7 @@ DEFAULTS = {
     "premiumTrailPct": 20.0,      # after the partial: exit when the option LTP <= highest LTP x (1 - this %)
     # time stop (rule 8)
     "timeStopR": 0.5,             # not in favour by this many R ...
-    "timeStopMin": 45,            # ... within this many minutes of the entry fill: exit all
+    "timeStopMin": 45,            # ... within this many minutes of the entry fill: exit all; 0 = off
     # day / week stops (rules 9, 10)
     "dayLossExit": 6000.0,        # ₹: day P&L (realized + unrealized - charges) <= -this: exit all, no more entries today
     "weekLossStop": 10000.0,      # ₹: net since Monday <= -this: no new entries until next Monday

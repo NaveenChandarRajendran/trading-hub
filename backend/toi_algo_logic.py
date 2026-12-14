@@ -172,6 +172,12 @@ def on_candle(state, c, s):
         out.append(event("skip", f"{what}; no entry: {gate}", side=side))
         return out
     stop = c["dayLow"] if side == "CE" else c["dayHigh"]
+    capped = ""
+    if s.get("exitProfile") == "tight" and s.get("maxStopPts"):  # Tight Exits: the nearer of the day low / high and the cap
+        cap = round(c["spot"] - s["maxStopPts"] if side == "CE" else c["spot"] + s["maxStopPts"], 2)
+        if (cap > stop) if side == "CE" else (cap < stop):
+            capped = f" (capped at {s['maxStopPts']:g} pts; day {'low' if side == 'CE' else 'high'} {fmt(stop)})"
+            stop = cap
     dist = abs(c["spot"] - stop)
     if dist / c["spot"] * 100 > s["maxStopPct"]:
         out.append(event("skip", f"{what}; no entry: stop at the day {'low' if side == 'CE' else 'high'} {fmt(stop)} is "
@@ -186,8 +192,9 @@ def on_candle(state, c, s):
     state["trades"] += 1
     if s.get("exitProfile") == "tight":
         tight_open(state["open"], s)
+        prem = f"premium -{s['premiumStopPct']:g}%" if s["premiumStopPct"] > 0 else "premium stop off"
         out.append(event("entry", f"{what}; enter {side} (size from the risk at the fill) at the next open, stop: index "
-                                  f"{stop_dir} {fmt(stop)} ({fmt(dist)} pts = R) or premium -{s['premiumStopPct']:g}%; "
+                                  f"{stop_dir} {fmt(stop)}{capped} ({fmt(dist)} pts = R) or {prem}; "
                                   f"{tight_plan(state['open'], s)}", side=side))
         out.append(action("enter", side=side, lots=s["entryLots"], spot=c["spot"], stop=state["open"]["stop"]))
         return out
@@ -456,8 +463,9 @@ def tight_plan(o, s):
             f"{t['lock2AtR']:g}R; half at {t['partialAtR']:g}R ({fmt(_at_r(o, t['partialAtR']))})"
             + (f" or {lv[0][0]} {fmt(lv[0][1])}" if lv else "") + ", the rest at "
             + (f"{lv[1][0]} {fmt(lv[1][1])} or " if len(lv) > 1 else "") + f"{t['finalTargetR']:g}R ({fmt(_at_r(o, t['finalTargetR']))}),"
-            f" premium trail -{t['premiumTrailPct']:g}%; time stop {t['timeStopMin']:g} min without {t['timeStopR']:g}R "
-            f"(R = {fmt(R)} pts)")
+            f" premium trail -{t['premiumTrailPct']:g}%; "
+            + (f"time stop {t['timeStopMin']:g} min without {t['timeStopR']:g}R" if t["timeStopMin"] > 0 else "time stop off")
+            + f" (R = {fmt(R)} pts)")
 
 
 def _at_r(o, k):
@@ -466,11 +474,16 @@ def _at_r(o, k):
 
 
 def premium_stop(o):
-    return round(o["avg"] * (1 - o["tight"]["premiumStopPct"] / 100), 2) if o.get("avg") else None
+    """The premium stop price, or None when premiumStopPct is 0 (off)."""
+    pct = o["tight"]["premiumStopPct"]
+    return round(o["avg"] * (1 - pct / 100), 2) if o.get("avg") and pct > 0 else None
 
 
 def premium_stop_loss(o, ltp, add_lots, lot_size):
-    """Rupees lost at the premium stop with the add included (the stop follows the average after the add)."""
+    """Rupees lost at the premium stop with the add included (the stop follows the average after the add); infinite
+    when the premium stop is off (the index stop is then the only one)."""
+    if o["tight"]["premiumStopPct"] <= 0:
+        return float("inf")
     qty_now, qty_add = o["lots"] * lot_size, add_lots * lot_size
     avg_after = (o["avg"] * qty_now + ltp * qty_add) / (qty_now + qty_add)
     return avg_after * o["tight"]["premiumStopPct"] / 100 * (qty_now + qty_add)
@@ -484,19 +497,25 @@ def size_lots(s, lot_size, delta, stop_pts, price, day_net):
     half = day_net is not None and day_net >= s["dayProfitProtect"]
     if half:
         risk /= 2
-    by_delta, by_prem = abs(delta) * stop_pts, s["premiumStopPct"] / 100 * price
+    prem_on = s["premiumStopPct"] > 0  # off: the index stop alone bounds the loss
+    by_delta, by_prem = abs(delta) * stop_pts, (s["premiumStopPct"] / 100 * price if prem_on else float("inf"))
     per_lot = lot_size * min(by_delta, by_prem)
-    lots = min(int(s["entryLots"]), int(risk // per_lot)) if per_lot > 0 else int(s["entryLots"])
-    text = (f"est. loss per lot {fmt(round(per_lot, 2))} = {lot_size} x min({abs(delta):g} x {fmt(stop_pts)} pts, "
-            f"{s['premiumStopPct']:g}% x {fmt(price)}); lots = min({s['entryLots']}, floor({fmt(risk)} / "
-            f"{fmt(round(per_lot, 2))})) = {lots}" + (f" (half risk: day net {fmt(day_net)} >= {fmt(s['dayProfitProtect'])})" if half else ""))
-    return max(lots, 0), text
+    full = int(s["entryLots"])
+    lots = min(full, int(risk // per_lot)) if per_lot > 0 else full
+    skip = s.get("riskSkipNotSizeDown") and lots < full
+    text = (f"est. loss per lot {fmt(round(per_lot, 2))} = {lot_size} x "
+            + (f"min({abs(delta):g} x {fmt(stop_pts)} pts, {s['premiumStopPct']:g}% x {fmt(price)})" if prem_on
+               else f"{abs(delta):g} x {fmt(stop_pts)} pts (premium stop off)")
+            + f"; lots = min({s['entryLots']}, floor({fmt(risk)} / {fmt(round(per_lot, 2))})) = {lots}"
+            + (f" (half risk: day net {fmt(day_net)} >= {fmt(s['dayProfitProtect'])})" if half else "")
+            + (f"; under {full} lots: skipped (no size-down)" if skip else ""))
+    return (0 if skip else max(lots, 0)), text
 
 
 def _tight_filled(o, now):
     o["premStop"] = premium_stop(o)
     o["trailHigh"] = None
-    if now is not None:
+    if now is not None and o["tight"]["timeStopMin"] > 0:  # 0: the time stop is off
         o["timeStopAt"] = (now + timedelta(minutes=o["tight"]["timeStopMin"])).strftime("%H:%M:%S")
 
 

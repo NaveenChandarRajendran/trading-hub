@@ -379,3 +379,53 @@ def test_routes_status_shows_the_tight_exits_and_refuse_the_profile():
     finally:
         r.close()
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+# ---------------------------------------------------------------- settings: off paths, the stop cap, skip instead of size-down
+def test_premium_stop_0_is_off():
+    st = trade(premiumStopPct=0)
+    assert st["open"]["premStop"] is None
+    assert reason(tick(st, 25990.0, "10:30:00", 1.0)) is None  # the option collapses: no premium exit
+    lots, text = L.size_lots({**S, "premiumStopPct": 0}, 65, 0.6, 102.85, 130.0, 0.0)
+    assert "premium stop off" in text and lots == 1  # 65 x 0.6 x 102.85 = 4,011.15 per lot -> 1
+    assert L.premium_stop_loss(st["open"], 140.0, 1, 65) == float("inf")  # adds: the index stop alone counts
+
+
+def test_time_stop_0_is_off():
+    st = trade(timeStopMin=0)
+    assert st["open"]["timeStopAt"] is None
+    assert reason(tick(st, 25935.0, "14:00:00", 131.0)) is None  # never 0.5R in favour, hours later: no time stop
+
+
+def test_skip_instead_of_size_down():
+    lots, text = L.size_lots({**S, "riskSkipNotSizeDown": True}, 65, 0.6, 102.85, 200.0, 0.0)
+    assert lots == 0 and "skipped (no size-down)" in text  # 2 lots don't fit: skipped, not 1 lot
+    lots, _ = L.size_lots({**S, "riskSkipNotSizeDown": True}, 65, 0.6, 102.85, 130.0, 0.0)
+    assert lots == 2  # 2 lots fit: taken as usual
+    assert L.size_lots(S, 65, 0.6, 102.85, 200.0, 0.0)[0] == 1  # default: size down
+
+
+def test_max_stop_pts_caps_the_index_stop_and_0_is_no_cap():
+    capped = Replay(DAY, make=tight, settings={"maxStopPts": 50.0}).run(until="10:20")
+    plain = Replay(DAY, make=tight).run(until="10:20")
+    try:
+        o, p = capped.svc.state["open"], plain.svc.state["open"]
+        assert o["stop"]["price"] == round(o["entrySpot"] + 50.0, 2) and o["risk"] == 50.0  # PE: entry + 50, nearer than the day high
+        assert p["stop"]["price"] > o["stop"]["price"] and p["risk"] > 100  # no cap: the day high (104 pts away)
+        assert any("capped at 50 pts; day high" in e["message"] for e in capped.events() if e["type"] == "entry")
+        assert o["initialStop"] == o["stop"]["price"] and o["stopKind"] == "index"  # the capped stop is the index stop
+    finally:
+        capped.close()
+        plain.close()
+
+
+def test_the_new_settings_are_fields_and_accept_0():
+    import algo_adapters
+    from algo_settings import check
+    fields = {f["key"]: f for f in algo_adapters.toi_tight_fields()}
+    assert fields["riskSkipNotSizeDown"]["kind"] == "bool" and fields["maxStopPts"]["default"] == 0.0
+    assert check(algo_adapters.toi_tight_fields(), {"premiumStopPct": 0, "timeStopMin": 0, "maxStopPts": 64.1,
+                                                    "riskSkipNotSizeDown": True}) == {
+        "premiumStopPct": 0, "timeStopMin": 0, "maxStopPts": 64.1, "riskSkipNotSizeDown": True}
+    assert (T.DEFAULTS["premiumStopPct"], T.DEFAULTS["timeStopMin"], T.DEFAULTS["maxStopPts"],
+            T.DEFAULTS["riskSkipNotSizeDown"]) == (25.0, 45, 0.0, False)  # defaults unchanged

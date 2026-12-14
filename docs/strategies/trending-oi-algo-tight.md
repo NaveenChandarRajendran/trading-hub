@@ -32,14 +32,20 @@ chain's, else `deltaFallback` 0.6):
 
 Other rules:
 - **0 lots** → no entry ("No entry: risk too large: …"). The entry isn't counted.
+- **`riskSkipNotSizeDown`** (default false): when true, a trade that fits fewer than `entryLots` is skipped instead of
+  sized down.
+- **With the premium stop off,** the estimate is the index stop alone: lot size × delta × stop points.
 - **Half risk:** once the day's net (realized + unrealized − charges) is ≥ `dayProfitProtect` ₹8,000, the next entry
   sizes on half of `riskPerTradeMax`.
 - Every entry logs the numbers ("Size: est. loss per lot … = 2").
 
 ## Stops (rules 1, 2, 5). Stops only ever tighten.
 - **Index stop:** the day low (CE) / day high (PE) at entry, as in the classic algo.
+  - With **`maxStopPts`** > 0 (default 0 = no cap), it is the nearer of that and entry − `maxStopPts` (CE) /
+    entry + `maxStopPts` (PE).
+  - R is measured to that stop, and the 0.6 % skip check applies to it.
 - **Premium stop:** exit all when option LTP ≤ average × (1 − `premiumStopPct` 25 %). It follows the average after a
-  pyramiding add. Whichever stop hits first wins.
+  pyramiding add. Whichever stop hits first wins. **`premiumStopPct` 0 = off.**
 - **Ladder,** on the best excursion so far:
   - at `beAtR` **0.75R** → breakeven: exit all when option LTP ≤ the average;
   - at `lock1AtR` **1.5R** → the index stop moves to entry + `lock1R` **0.5R** in favour;
@@ -71,7 +77,7 @@ Other rules:
 
 ## Time stop (rule 8)
 If the trade hasn't been `timeStopR` **0.5R** in favour at any point within `timeStopMin` **45** minutes of the entry
-fill, it exits all at that moment (logged with the best excursion).
+fill, it exits all at that moment (logged with the best excursion). **`timeStopMin` 0 = off.**
 
 ## Day and week stops (rules 9, 10). This account only.
 - **Day stop:** when this account's day P&L (realized + unrealized − charges) ≤ −`dayLossExit` ₹6,000, it exits
