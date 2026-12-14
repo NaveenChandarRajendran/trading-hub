@@ -100,7 +100,10 @@ def main():
     ap.add_argument("--from", dest="frm", required=True)
     ap.add_argument("--to", required=True)
     ap.add_argument("--force", action="store_true", help="fetch days already cached again")
+    ap.add_argument("--rebuild", default="", help="DAY:WARM_FROM - also save the index / VWAP future history to recompute DAY")
     a = ap.parse_args()
+    if a.rebuild:
+        return fetch_rebuild(*a.rebuild.split(":"))
     import psycopg2
 
     from dhan_client import DhanClient
@@ -125,6 +128,31 @@ def main():
         print(f"{day}: expiry {out['expiry']} (code {out['expiryCode']}), index {len(out['index'])}, "
               f"{len(out['options'])} option strikes from {seen} rolling candles, {len(out['candles'])} stored candles, "
               f"{len(out['snapshots'])} snapshots, {len(out['fills'])} fills  [{datetime.now():%H:%M:%S}]")
+
+
+
+def fetch_rebuild(day, warm_from):
+    """--rebuild: the 1-minute history the algo's own indicator code needs to recompute a day's candles exactly as
+    live (index from warm_from's session, the VWAP future with volume), saved as <day>_rebuild.json."""
+    from candles import parse_intraday
+    from dhan_client import DhanClient
+    from envfile import load_env_file
+    from instruments import OptionInstruments
+    from toi_algo_data import vwap_future
+    load_env_file(os.path.join(HERE, ".env.local"))
+    client = DhanClient()
+    inst = OptionInstruments(os.path.join(HERE, "data", "option_instruments.json"))
+    nxt = (date.fromisoformat(day) + timedelta(days=1)).isoformat()
+    fut = vwap_future(inst.futures(), date.fromisoformat(day))
+    out = {"day": day, "warmFrom": warm_from,
+           "index": parse_intraday(client.intraday("NIFTY", f"{warm_from} 09:00:00", f"{nxt} 09:00:00")),
+           "future": {"expiry": fut["expiry"],
+                      "candles": parse_intraday(client.intraday("NIFTY", f"{warm_from} 09:00:00", f"{nxt} 09:00:00",
+                                                                future_id=fut["securityId"]))}}
+    path = os.path.join(OUT, f"{day}_rebuild.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(f"{day} rebuild: index {len(out['index'])}, future {fut['expiry']} {len(out['future']['candles'])} -> {path}")
 
 
 if __name__ == "__main__":

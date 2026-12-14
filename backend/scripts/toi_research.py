@@ -34,7 +34,7 @@ def load_days(frm, to):
     out = {}
     for name in sorted(os.listdir(CACHE)):
         day = name[:10]
-        if frm <= day <= to:
+        if name == f"{day}.json" and frm <= day <= to:  # not the <day>_rebuild.json history
             with open(os.path.join(CACHE, name), encoding="utf-8") as f:
                 out[day] = json.load(f)
     return out
@@ -94,7 +94,7 @@ def real_trades(d):
     known = (st.get("closed") or []) + ([st["open"]] if st.get("open") else [])
     out = trips(fills)
     for t, k in zip(out, known):
-        t.update(side=k["side"], strike=k.get("strike"))
+        t.update(side=k["side"], strike=k.get("strike"), entrySpot=k.get("entrySpot"), risk=k.get("risk"))
     return out
 
 
@@ -108,19 +108,47 @@ def replay_trades(r):
         fills.append({"time": t.time.strftime("%H:%M:%S"), "side": t.side, "qty": t.qty, "price": t.price,
                       "charges": t.charges.total, "why": why.replace("Trending OI ", ""), "sid": t.security_id})
     out = trips(fills)
+    st = r.svc.state or {}
+    known = (st.get("closed") or []) + ([st["open"]] if st.get("open") else [])
+    for t, k in zip(out, known):
+        t.update(entrySpot=k.get("entrySpot"), risk=k.get("risk"))
     for t in out:
         sid = t["buys"][0]["sid"]
         t.update(side="CE" if sid % 10 == 1 else "PE", strike=float(sid // 10))
     return out
 
 
+# Tight v2 (Naveen, 14-Dec): settings only - time stop off (timeStopR 0: "0R in favour" is reached at once), premium
+# stop off (premiumStopPct 100: the stop would sit at a premium of 0, which an option never trades at; the risk
+# estimate then uses the index stop alone), entry 2 lots. "The risk check only skips a trade, no size-down" has no
+# setting, so this research run alone wraps size_lots (below); the algo's code is not changed.
+V2_SETTINGS = {"timeStopR": 0.0, "premiumStopPct": 100.0, "entryLots": 2}
+PROFILES = {"classic": (None, {}, False), "tight": (T, {}, False), "tight v2": (T, V2_SETTINGS, True)}
+
+
+def _skip_not_size_down(orig):
+    def size(s, lot_size, delta, stop_pts, price, day_net):
+        lots, text = orig(s, lot_size, delta, stop_pts, price, day_net)
+        full = int(s["entryLots"])
+        return (full if lots >= full else 0), text + ("" if lots >= full else f"; v2: under {full} lots -> skipped, no size-down")
+    return size
+
+
 def run_day(d, profile, store):
-    make = (lambda **kw: ToiAlgoService(**kw, config=T)) if profile == "tight" else None
-    r = Replay(d["day"], make=make, store=store, data=(d, d), path="nearer", stored=True).run()
+    import toi_algo_logic as L
+    config, settings, v2 = PROFILES[profile]
+    make = (lambda **kw: ToiAlgoService(**kw, config=config)) if config else None
+    orig = L.size_lots
+    if v2:
+        L.size_lots = _skip_not_size_down(orig)
     try:
-        return replay_trades(r), r.events(), r.svc.broker.funds() if r.svc.broker else {}
+        r = Replay(d["day"], make=make, store=store, data=(d, d), path="nearer", stored=True, settings=settings or None).run()
+        try:
+            return replay_trades(r), r.events(), r.svc.broker.funds() if r.svc.broker else {}
+        finally:
+            r.close()
     finally:
-        r.close()
+        L.size_lots = orig
 
 
 def sells_text(t, profile=None):
@@ -162,10 +190,30 @@ def main():
     if a.check:
         return
     skipped = [(d, completeness(days[d])) for d in days if d not in ok_days]
-    path, st = report(days, ok_days, skipped, lines, a.frm, a.to)
+    path, st = report(days, ok_days, skipped, lines, a.frm, a.to, REBUILD_26NOV)
     print("\nreport:", path)
     for p in st:
         print(p, {k: v for k, v in st[p].items()})
+
+
+# ---------------------------------------------------------------- 26-Nov (not rebuilt)
+REBUILD_26NOV = [
+    "## 26-Nov: why it is not rebuilt" + chr(10),
+    "The live algo (and the whole backend, Trending OI tracker included) started at 10:28 that day, so:",
+    "- **09:15–10:28 can't be rebuilt.** No Trending OI snapshot exists before 10:28, so the direction (rule 1) would "
+    "be a guess.",
+    "- **From 10:28, the candles don't reproduce.** The candles and indicators were recomputed with the algo's own "
+    "code (`ToiAlgoService.indicators`) from Dhan's 1-minute history: the index from 25-Nov and the VWAP future 2026-12-29 "
+    "with volume, the same way the live algo warms up. They don't match what the algo stored from 10:27:",
+    "  - 3-minute closes differ by a median of 9.8 points (up to 44.6), Supertrend by up to 78 points, RSI by up to 16;",
+    "  - shifting by a minute doesn't fix it (median 7.8, up to 37.9);",
+    "  - on 30-Nov and 14-Dec the same comparison agrees to 1.35 / 0.15 points (median).",
+    "- **Why:** the live feed was stale at the start that day (\"Live feed stale\" at 10:28:21), so the candles the algo "
+    "built differ from the market's real minutes.",
+    "- **Result:** a replay on the recomputed candles takes no trade, while live bought CE 25850 at 11:24. Picking either "
+    "set of candles would be a guess, so 26-Nov is skipped. Its real trade is still in the excursion table below.",
+    "- **1-Dec:** two candles are missing mid-session, after restarts. It wasn't attempted here." + chr(10),
+]
 
 
 # ---------------------------------------------------------------- both profiles, the report
@@ -223,54 +271,109 @@ def inr(v):
     return "–" if v is None else f"{'−' if v < 0 else ''}₹{abs(v):,.2f}"
 
 
-def report(days, ok_days, skipped, check_lines, frm, to):
+def excursion(d, t):
+    """MAE / MFE of one trade from the 1-minute history: the minutes strictly after the entry fill's minute up to
+    (not including) the last sale's minute. Index points from the entry spot (the signal candle's close), R, the option
+    in ₹ for the entry quantity at the same minute, the times to 0.5 / 1 / 2R, the premium's worst % drop."""
+    day = d["day"]
+    key = f"{t['strike']:g}-{t['side']}"
+    opt = {datetime.fromtimestamp(c["time"], IST).strftime("%H:%M"): c for c in d["options"].get(key, [])
+           if datetime.fromtimestamp(c["time"], IST).date().isoformat() == day}
+    idx = {datetime.fromtimestamp(c["time"], IST).strftime("%H:%M"): c for c in d["index"]
+           if datetime.fromtimestamp(c["time"], IST).date().isoformat() == day}
+    start, end = t["entryAt"][:5], (t["sells"][-1]["time"][:5] if t["sells"] else "15:15")
+    spot, R, px, qty = t.get("entrySpot"), t.get("risk"), t["buys"][0]["price"], t["buys"][0]["qty"]
+    ce = t["side"] == "CE"
+    mae = mfe = (0.0, None)
+    drop, hit = 0.0, {0.5: None, 1.0: None, 2.0: None}
+    m = datetime.fromisoformat(f"{day}T{start}:00") + timedelta(minutes=1)
+    while m.strftime("%H:%M") < end:
+        hm = m.strftime("%H:%M")
+        c, o = idx.get(hm), opt.get(hm)
+        if c and spot is not None:
+            adv = (spot - c["low"]) if ce else (c["high"] - spot)
+            fav = (c["high"] - spot) if ce else (spot - c["low"])
+            if adv > mae[0]:
+                mae = (adv, hm)
+            if fav > mfe[0]:
+                mfe = (fav, hm)
+            for k in hit:
+                if hit[k] is None and R and fav >= k * R:
+                    hit[k] = hm
+        if o:
+            drop = max(drop, (px - o["low"]) / px * 100)
+        m += timedelta(minutes=1)
+    o_mae, o_mfe = opt.get(mae[1] or ""), opt.get(mfe[1] or "")
+    since = lambda hm: "never" if hm is None else f"{hm} (+{int((datetime.fromisoformat(f'{day}T{hm}:00') - datetime.fromisoformat(f'{day}T{start}:00')).total_seconds() // 60)} min)"  # noqa: E731
+    return {"maePts": round(mae[0], 2), "maeR": round(mae[0] / R, 2) if R else None, "maeAt": mae[1] or "-",
+            "maeRs": round((px - o_mae["low"]) * qty, 2) if o_mae else None,
+            "mfePts": round(mfe[0], 2), "mfeR": round(mfe[0] / R, 2) if R else None, "mfeAt": mfe[1] or "-",
+            "mfeRs": round((o_mfe["high"] - px) * qty, 2) if o_mfe else None,
+            "to05R": since(hit[0.5]), "to1R": since(hit[1.0]), "to2R": since(hit[2.0]), "premDropPct": round(drop, 1),
+            "R": round(R, 2) if R else None}
+
+
+def dist(vals):
+    v = sorted(x for x in vals if x is not None)
+    if not v:
+        return "–"
+    n = len(v)
+    med = v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) / 2
+    return f"min {v[0]:g} · median {round(med, 2):g} · max {v[-1]:g} (n = {n})"
+
+
+def report(days, ok_days, skipped, check_lines, frm, to, rebuild_note):
     import tempfile
-    stores = {p: PaperJsonStore(tempfile.mkdtemp()) for p in ("classic", "tight")}
-    res = {p: {} for p in stores}
+    names = list(PROFILES)
+    stores = {p: PaperJsonStore(tempfile.mkdtemp()) for p in names}
+    res = {p: {} for p in names}
     for day in ok_days:
-        for p in stores:
+        for p in names:
             got, events, _ = run_day(days[day], p, stores[p])
             res[p][day] = {"trades": got, "events": events}
     rows, md = [], []
-    pair_lines, only_lines, skip_lines, rule_count = [], [], [], {}
-    day_net = {p: {} for p in stores}
+    rule_count = {p: {} for p in names if p != "classic"}
+    skip_lines = {p: [] for p in names if p != "classic"}
+    day_net = {p: {} for p in names}
+    entries = []  # (day, minute) of any profile's entry
     for day in ok_days:
-        c, t = res["classic"][day]["trades"], res["tight"][day]["trades"]
-        for p, ts in (("classic", c), ("tight", t)):
+        for p in names:
+            ts = res[p][day]["trades"]
             day_net[p][day] = round(sum(x["net"] for x in ts), 2)
             for x in ts:
                 x["gaps"] = coverage(days[day], x)
-        for x in t:
-            for s in x["sells"]:
-                rule_count[rule_of(s["why"])] = rule_count.get(rule_of(s["why"]), 0) + 1
-        by_c = {x["entryAt"][:5]: x for x in c}
-        by_t = {x["entryAt"][:5]: x for x in t}
-        for m in sorted(set(by_c) | set(by_t)):
-            a, b = by_c.get(m), by_t.get(m)
-            if a and b:
-                pair_lines.append((day, m, a, b))
-            else:
-                only_lines.append((day, m, "classic" if a else "tight", a or b))
-            for p, x in (("classic", a), ("tight", b)):
-                if x:
-                    rows.append({"day": day, "profile": p, "entry": x["entryAt"][:5], "side": x["side"], "strike": f"{x['strike']:g}",
-                                 "lots": x["lots"], "maxLots": x["maxLots"], "avg": x["avg"],
-                                 "exits": " | ".join(f"{s['time'][:5]} {s['qty'] // LOT}L @ {s['price']:.2f} {rule_of(s['why'], p)}" for s in x["sells"]),
-                                 "gross": x["gross"], "charges": x["charges"], "net": x["net"], "priceGapMinutes": x["gaps"]})
-        for e in res["tight"][day]["events"]:
-            if e["type"] == "skip" and ("risk too large" in e["message"] or "week stop" in e["message"] or "day stop" in e["message"]):
-                skip_lines.append((day, e["time"], e["message"]))
-            if e["type"] == "halt":
-                skip_lines.append((day, e["time"], e["message"]))
-    st = {p: stats([x for d in ok_days for x in res[p][d]["trades"]], day_net[p]) for p in stores}
+                entries.append((day, x["entryAt"][:5]))
+                rows.append({"day": day, "profile": p, "entry": x["entryAt"][:5], "side": x["side"], "strike": f"{x['strike']:g}",
+                             "lots": x["lots"], "maxLots": x["maxLots"], "avg": x["avg"],
+                             "exits": " | ".join(f"{s['time'][:5]} {s['qty'] // LOT}L @ {s['price']:.2f} {rule_of(s['why'], p)}" for s in x["sells"]),
+                             "gross": x["gross"], "charges": x["charges"], "net": x["net"], "priceGapMinutes": x["gaps"]})
+                if p != "classic":
+                    for s in x["sells"]:
+                        k = rule_of(s["why"], p)
+                        rule_count[p][k] = rule_count[p].get(k, 0) + 1
+            if p != "classic":
+                for e in res[p][day]["events"]:
+                    if (e["type"] == "skip" and not e["message"].startswith("Entry not placed")  # the same skip, logged twice
+                            and any(w in e["message"] for w in ("risk too large", "week stop", "day stop"))) or e["type"] == "halt":
+                        skip_lines[p].append((day, e["time"], e["message"]))
+    st = {p: stats([x for d in ok_days for x in res[p][d]["trades"]], day_net[p]) for p in names}
+    col = {"classic": "CLASSIC", "tight": "TIGHT", "tight v2": "TIGHT v2"}
 
     md.append(f"# Trending OI Algo: CLASSIC vs TIGHT exits, replay {frm} to {to}\n")
-    md.append(f"Research only (14-Dec-2026): no rule or default was changed from these results. Read-only on the live database.\n")
+    md.append("Research only (14-Dec-2026): no rule or default was changed from these results. Read-only on the live database.\n")
     md.append("## How it was replayed\n")
     md += ["- **Rules:** the real `toi_algo_service.ToiAlgoService`, so the rules come from `toi_algo_logic.py`; nothing is re-implemented.",
-           "  - Classic = the Trending OI Algo's defaults; Tight = `toi_tight_config`.",
+           "  - CLASSIC = the Trending OI Algo's defaults; TIGHT = `toi_tight_config`.",
            "  - Fills and charges come from the paper engine.",
            "  - Each profile runs through all days in one paper account (₹5,00,000), so the week stop and capital carry over.",
+           "- **TIGHT v2** = TIGHT with settings only:",
+           "  - time stop off (`timeStopR` 0);",
+           "  - premium stop off (`premiumStopPct` 100: the stop would sit at a premium of 0, and the risk estimate then uses "
+           "the index stop alone);",
+           "  - entry lots 2.",
+           "  - \"The risk check only skips a trade, no size-down\" has no setting. For this run alone, the research script "
+           "wraps `size_lots`: under 2 lots → no entry. The algo's code is unchanged. (On the Settings page premiumStopPct "
+           "is capped at 90.)",
            "- **Decisions:** the live algo's own stored 3-minute candles and indicator values (`toi_algo_candles`: OHLC, "
            "Supertrend, VWAP, RSI), its locked levels, and Trending OI rows rebuilt from our stored snapshots as the page showed them each minute.",
            "- **Ticks (assumption):** each NIFTY 1-minute candle (Dhan) is walked open → the extreme nearer the open → the "
@@ -282,9 +385,9 @@ def report(days, ok_days, skipped, check_lines, frm, to):
            "  - Source: Dhan's expired-options data (`/charts/rollingoption`), which answers by ATM offset (ATM±10) with "
            "each candle's actual strike, stitched by strike.",
            "  - **No price is estimated:** every replayed trade had an option candle for every minute it was open "
-           "(see `priceGapMinutes` in the CSV).",
-           "  - Cross-check: all 17 real fills of the replayed days fall inside that minute's stitched candle; on 14-Dec the stitched "
-           "26000 PE is within ₹0.40 on average of the same option fetched by security id.",
+           "(`priceGapMinutes` in the CSV).",
+           "  - Cross-check: all 17 real fills of the replayed days fall inside that minute's stitched candle; on 14-Dec the "
+           "stitched 26000 PE is within ₹0.40 on average of the same option fetched by security id.",
            "- **Data:** `python scripts/fetch_toi_research.py --from 2026-11-12 --to 2026-12-14` (cached in `backend/data/research/toi/`, "
            "not committed); report from `python scripts/toi_research.py`.\n"]
     md.append("## Days\n")
@@ -292,6 +395,7 @@ def report(days, ok_days, skipped, check_lines, frm, to):
     md.append("Skipped (stored candles missing before 15:15, so not guessed):\n")
     md += [f"- {d}: {w}" for d, w in skipped]
     md.append("- 14-Nov to 24-Nov: the live algo didn't run, so there are no stored candles.\n")
+    md += rebuild_note
     md.append("## Check: CLASSIC replay vs the real trades\n")
     md.append("Every real trade on a replayed day is reproduced with the same entry minute, side, strike, lots, exit "
               "reasons and exit minutes, with two exceptions on 13-Nov (below). P&L differs by ₹2–₹617 per trade because the "
@@ -306,42 +410,83 @@ def report(days, ok_days, skipped, check_lines, frm, to):
     md += check_lines
     md.append("```\n")
     md.append("## Totals\n")
-    md.append("| | CLASSIC | TIGHT |\n|---|---:|---:|")
+    md.append("| | " + " | ".join(col[p] for p in names) + " |\n|---|" + "---:|" * len(names))
     for k, label in (("net", "Net P&L (after charges)"), ("trades", "Trades"), ("winRate", "Win rate %"), ("avgWin", "Average win"),
                      ("avgLoss", "Average loss"), ("largestLoss", "Largest loss"), ("maxDrawdown", "Max drawdown (trade by trade)")):
         f = (lambda v: "–" if v is None else f"{v}") if k in ("trades", "winRate") else inr
-        md.append(f"| {label} | {f(st['classic'][k])} | {f(st['tight'][k])} |")
+        md.append(f"| {label} | " + " | ".join(f(st[p][k]) for p in names) + " |")
     wd = lambda w: w[0] if w[1] is None else f"{w[0]} {inr(w[1])}"  # noqa: E731
-    md.append(f"| Worst day | {wd(st['classic']['worstDay'])} | {wd(st['tight']['worstDay'])} |\n")
+    md.append("| Worst day | " + " | ".join(wd(st[p]["worstDay"]) for p in names) + " |\n")
     md.append("## Per day\n")
-    md.append("| Day | CLASSIC trades | CLASSIC net | TIGHT trades | TIGHT net |\n|---|---:|---:|---:|---:|")
+    md.append("| Day | " + " | ".join(f"{col[p]} trades | {col[p]} net" for p in names) + " |\n|---|" + "---:|---:|" * len(names))
     for d in ok_days:
-        md.append(f"| {d} | {len(res['classic'][d]['trades'])} | {inr(day_net['classic'][d])} | "
-                  f"{len(res['tight'][d]['trades'])} | {inr(day_net['tight'][d])} |")
-    md.append("\n## Per trade, side by side (same entry)\n")
-    md.append("| Day | Entry | Side / strike | CLASSIC lots · exits · net | TIGHT lots · exits · net |\n|---|---|---|---|---|")
-    for day, m, a, b in pair_lines:
-        ex = lambda x, p: "<br>".join(f"{s['time'][:5]} {s['qty'] // LOT}L @ {s['price']:.2f} {rule_of(s['why'], p)}" for s in x["sells"])  # noqa: E731
-        md.append(f"| {day} | {m} | {a['side']} {a['strike']:g} | {a['lots']}L @ {a['avg']:.2f}<br>{ex(a, 'classic')}<br>**{inr(a['net'])}** | "
-                  f"{b['lots']}L @ {b['avg']:.2f}<br>{ex(b, 'tight')}<br>**{inr(b['net'])}** |")
-    md.append("\n## Trades only one profile took\n")
-    if only_lines:
-        md.append("| Day | Entry | Profile | Trade | Net |\n|---|---|---|---|---|")
-        for day, m, p, x in only_lines:
-            md.append(f"| {day} | {m} | {p.upper()} | {x['side']} {x['strike']:g} {x['lots']}L @ {x['avg']:.2f} → {sells_text(x, p)} | {inr(x['net'])} |")
-        md.append("\nAfter the first trade the two profiles are flat at different times, so their second entries fall on "
-                  "different pullbacks (the max 2 trades a day applies to each separately). 13-Nov: CLASSIC was flat from "
-                  "12:56 and re-entered at 13:21, while TIGHT was in until its 13:24 time stop and re-entered at 13:27. "
-                  "11-Dec: TIGHT's 11:03 time stop left it flat for the 11:51 pullback, while CLASSIC was still in its "
-                  "first trade.\n")
-    else:
-        md.append("None: both profiles entered at the same minutes.\n")
-    md.append("## TIGHT entries skipped or halted (rules 3, 9, 10)\n")
-    md += [f"- {d} {t}: {m}" for d, t, m in skip_lines] or ["None."]
-    md.append("\n## Which rule produced each TIGHT exit\n")
-    md.append("| Rule | Sales |\n|---|---:|")
-    md += [f"| {k} | {v} |" for k, v in sorted(rule_count.items(), key=lambda x: -x[1])]
-    md.append("\n## Caveats\n")
+        md.append(f"| {d} | " + " | ".join(f"{len(res[p][d]['trades'])} | {inr(day_net[p][d])}" for p in names) + " |")
+    md.append("\n## Per trade, side by side (by entry minute)\n")
+    md.append("A blank cell: that profile didn't enter at that minute (see below).\n")
+    md.append("| Day | Entry | " + " | ".join(col[p] for p in names) + " |\n|---|---|" + "---|" * len(names))
+    for day, m in sorted(set(entries)):
+        cells = []
+        for p in names:
+            x = next((x for x in res[p][day]["trades"] if x["entryAt"][:5] == m), None)
+            cells.append("" if x is None else (f"{x['side']} {x['strike']:g} · {x['lots']}L @ {x['avg']:.2f}<br>" + "<br>".join(
+                f"{s['time'][:5]} {s['qty'] // LOT}L @ {s['price']:.2f} {rule_of(s['why'], p)}" for s in x["sells"]) + f"<br>**{inr(x['net'])}**"))
+        md.append(f"| {day} | {m} | " + " | ".join(cells) + " |")
+    md.append("\nEntries differ after the first trade of a day because the profiles are flat at different times, so their second "
+              "entries fall on different pullbacks (the max 2 trades a day applies to each separately). 13-Nov: CLASSIC was flat "
+              "from 12:56 and re-entered at 13:21, while TIGHT was in until its 13:24 time stop and re-entered at 13:27. 11-Dec: "
+              "TIGHT's 11:03 time stop left it flat for the 11:51 pullback, while CLASSIC was still in its first trade.\n")
+    if not any(res["tight v2"][d]["trades"] for d in ok_days):
+        md.append("## TIGHT v2 took no trade: why\n")
+        md += ["The settings as given leave the risk check unable to pass 2 lots:",
+               "- With the premium stop off, the estimated loss per lot is the index stop alone: 65 × 0.6 (delta) × the "
+               "points to the stop, which was 77–140 points on these entries (≈ ₹2,990–₹5,450 per lot).",
+               "- Two lots therefore needed ₹5,975–₹10,893 of risk, against `riskPerTradeMax` ₹5,000.",
+               "- With size-down replaced by skip, every entry and every retry was refused (listed below).",
+               "- No other setting was changed to make v2 trade; that would be a different variant.\n"]
+    for p in names[1:]:
+        md.append(f"## {col[p]}: entries skipped or halted\n")
+        md += [f"- {d} {t}: {m}" for d, t, m in skip_lines[p]] or ["None."]
+        md.append("")
+    md.append("## Which rule produced each exit (TIGHT, TIGHT v2)\n")
+    rules = sorted(set(rule_count["tight"]) | set(rule_count["tight v2"]))
+    md.append("| Rule | TIGHT sales | TIGHT v2 sales |\n|---|---:|---:|")
+    md += [f"| {k} | {rule_count['tight'].get(k, 0)} | {rule_count['tight v2'].get(k, 0)} |" for k in rules]
+
+    # ------------------------------------------------ excursions
+    md.append("\n## Excursions (MAE / MFE) of every CLASSIC replayed trade and every real trade since 12-Nov\n")
+    md += ["How they're measured:",
+           "- **Source:** NIFTY and the traded option's 1-minute history.",
+           "- **Window:** the minutes strictly after the entry fill's minute, up to (not including) the last sale's minute.",
+           "- **Index points:** counted from the entry spot (the signal candle's close); R = |entry spot − initial index stop|.",
+           "- **₹ figures:** the option's low (MAE) or high (MFE) in the MAE / MFE minute against the entry fill, × the entry quantity.",
+           "- **Times to 0.5R / 1R / 2R:** the first minute the index got that far in favour.",
+           "- **Premium drop:** the option's worst % below the entry fill.",
+           "- **Real trades:** only those on days with stored state. 26-Nov and 1-Dec are included here: their trades are real, "
+           "even though those days can't be replayed.\n"]
+    md.append("| Trade | Source | R pts | MAE pts · R · ₹ · at | MFE pts · R · ₹ · at | to 0.5R | to 1R | to 2R | premium drop | net |"
+              "\n|---|---|---:|---|---|---|---|---|---:|---:|")
+    groups = {"replay": [], "real": []}
+    for day in sorted(days):
+        d = days[day]
+        real = real_trades(d) if d.get("fills") else []
+        lst = [("real", x) for x in real]
+        if day in ok_days:
+            lst += [("replay", x) for x in res["classic"][day]["trades"]]
+        for src, x in sorted(lst, key=lambda z: (z[1]["entryAt"], z[0])):
+            e = excursion(d, x)
+            groups[src].append((x, e))
+            md.append(f"| {day} {x['entryAt'][:5]} {x['side']} {x['strike']:g} | {src} | {e['R'] if e['R'] else '–'} | "
+                      f"{e['maePts']} · {e['maeR']}R · {inr(-e['maeRs']) if e['maeRs'] is not None else '–'} · {e['maeAt']} | "
+                      f"{e['mfePts']} · {e['mfeR']}R · {inr(e['mfeRs']) if e['mfeRs'] is not None else '–'} · {e['mfeAt']} | "
+                      f"{e['to05R']} | {e['to1R']} | {e['to2R']} | {e['premDropPct']}% | {inr(x['net'])} |")
+    md.append("\nDistributions:\n")
+    md.append("| | MAE in R (all trades) | Premium worst % drop (winners) |\n|---|---|---|")
+    for src in ("real", "replay"):
+        g = groups[src]
+        md.append(f"| {src} | {dist([e['maeR'] for _, e in g])} | {dist([e['premDropPct'] for x, e in g if x['net'] > 0])} |")
+    md.append("\nFor comparison, TIGHT's premium stop sits at a 25 % drop, and its time stop needs 0.5R within 45 minutes.\n")
+
+    md.append("## Caveats\n")
     md += ["- **Small sample:** 12 replayed days, with CLASSIC trades on only 5 of them (6 trades). The partial days "
            "(26-Nov, 1-Dec) and 14–24 Nov aren't in it.",
            "- **Tick path:** within a minute the real tick order is unknown. The nearer-extreme walk decides which of a "
