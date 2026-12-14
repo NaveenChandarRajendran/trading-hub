@@ -14,6 +14,7 @@ from datetime import time as dtime
 
 import algo_config as oib_cfg
 import toi_algo_logic as TL
+import toi_tight_config as tight_cfg
 import trending_oi_algo_config as toi_cfg
 from algo_reports import range_report, trade_points
 from algo_settings import AlgoSettings, check
@@ -55,8 +56,10 @@ def _f(group, key, label, **kw):
 
 
 # ===================================================================== Trending OI Algo
-def toi_fields():
-    d = toi_cfg.DEFAULTS
+def toi_fields(d=None, extra=()):
+    """The Trending OI Settings fields over the defaults d (the classic algo's by default); keys d doesn't have are
+    left out, `extra` rows are added (Tight Exits)."""
+    d = toi_cfg.DEFAULTS if d is None else d
     rows = [
         _f("Direction & no-trade", "toiStrengthMin", "Trending OI strength min %", max=100),
         _f("Direction & no-trade", "toiDotsMin", "Strength dots min", min=1, max=3),
@@ -89,12 +92,51 @@ def toi_fields():
         _f("Indicators", "rsiPeriod", "RSI period", min=2, max=100),
         _f("Strike", "strikeFallback", "After 1 ITM, try", choices=["ATM", "2ITM"]),
     ]
+    rows = [r for r in rows if r["key"] in d] + list(extra)
     for r in rows:
         v = d[r["key"]]
         r["default"] = v
-        r["kind"] = ("list" if isinstance(v, list) else "time" if isinstance(v, str) else
-                     "int" if isinstance(v, int) and not isinstance(v, bool) else "number")
+        r["kind"] = ("bool" if isinstance(v, bool) else "list" if isinstance(v, list) else "time" if isinstance(v, str) else
+                     "int" if isinstance(v, int) else "number")
     return rows
+
+
+def toi_tight_fields():
+    """Tight Exits: the classic fields it uses (no averaging sizes, no addRiskMax / breakevenAtR) + its own. The exit
+    profile is fixed in toi_tight_config, never a field."""
+    d = {k: v for k, v in tight_cfg.DEFAULTS.items() if k not in ("avgAddLots", "avgMaxLots", "addRiskMax")}
+    extra = [
+        _f("Adds", "averagingEnabled", "Averaging (adds against me)"),
+        _f("Size & limits", "riskPerTradeMax", "Risk per trade (₹)", min=100, max=1000000),
+        _f("Size & limits", "dayProfitProtect", "Half risk once the day's net reaches (₹)", max=10000000),
+        _f("Size & limits", "dayLossExit", "Day stop: exit all at loss (₹)", min=100, max=10000000),
+        _f("Size & limits", "weekLossStop", "Week stop: no entries at loss (₹)", min=100, max=10000000),
+        _f("Exits", "premiumStopPct", "Premium stop % below average", min=1, max=90),
+        _f("Exits", "beAtR", "Breakeven at (R)", min=0.1, max=20),
+        _f("Exits", "lock1AtR", "Lock 1 at (R)", min=0.1, max=20),
+        _f("Exits", "lock1R", "Lock 1: index stop to entry + (R)", max=20),
+        _f("Exits", "lock2AtR", "Lock 2 at (R)", min=0.1, max=20),
+        _f("Exits", "lock2R", "Lock 2: index stop to entry + (R)", max=20),
+        _f("Exits", "partialAtR", "Half out at (R) or the first level", min=0.1, max=20),
+        _f("Exits", "finalTargetR", "Rest out at (R) or the second level", min=0.1, max=50),
+        _f("Exits", "premiumTrailPct", "Premium trail % below the high", min=1, max=90),
+        _f("Exits", "timeStopR", "Time stop: needs (R) in favour", max=20),
+        _f("Exits", "timeStopMin", "Time stop: within (min)", min=1, max=375),
+    ]
+    return toi_fields(d, extra)
+
+
+def toi_tight_cross(v):
+    err = toi_cross(v)
+    if err:
+        return err
+    if not v["beAtR"] < v["lock1AtR"] < v["lock2AtR"]:
+        return "Ladder: breakeven R < lock 1 R < lock 2 R"
+    if not (v["lock1R"] < v["lock1AtR"] and v["lock2R"] < v["lock2AtR"] and v["lock1R"] <= v["lock2R"]):
+        return "Each lock must sit below its trigger (lock R < at R), lock 1 <= lock 2"
+    if v["partialAtR"] >= v["finalTargetR"]:
+        return "The half-out R must be below the final target R"
+    return None
 
 
 def toi_cross(v):
@@ -117,7 +159,7 @@ class ToiAdapter:
         return self.svc.clock().date().isoformat()
 
     def owner_id(self):
-        acc = self.svc.broker.account if self.svc.broker else self.svc.store.active_account(toi_cfg.ACCOUNT_NAME)
+        acc = self.svc.broker.account if self.svc.broker else self.svc.store.active_account(self.svc.cfg.ACCOUNT_NAME)
         st = self.svc.store.strategy(acc["strategy_id"]) if acc and acc.get("strategy_id") else None
         return st["user_id"] if st else None
 
@@ -180,6 +222,22 @@ class ToiAdapter:
 
     def resume(self, user):
         self.svc.resume(who=user)
+
+
+class ToiTightAdapter(ToiAdapter):
+    """Trending OI Algo – Tight Exits: the same service class on its own config, account, tables and settings."""
+    slug, name, rules_doc = tight_cfg.SLUG, tight_cfg.STRATEGY_NAME, "trending-oi-algo-tight"
+
+    def __init__(self, svc):
+        self.svc = svc
+        self.settings = AlgoSettings(svc.toi.settings_store, self.slug, toi_tight_fields(), toi_tight_cross)
+
+    def save_settings(self, changes, user):
+        clean = check(self.settings.fields, changes)
+        err = toi_tight_cross({**self.settings.values(), **clean})
+        if err:
+            raise ValueError(err)
+        self.svc.set_settings(clean, who=user)
 
 
 # ===================================================================== OI Breakout Algo

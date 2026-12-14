@@ -80,15 +80,16 @@ class Paper:
 
 
 class Replay:
-    def __init__(self, day, settings=None, make=None):
+    def __init__(self, day, settings=None, make=None, store=None, toi_store=None):
         """settings: overrides saved in the algo's settings store (as the page would); make(**kw) -> service
-        (default ToiAlgoService) so another profile can be replayed on the same harness."""
+        (default ToiAlgoService) so another profile can be replayed on the same harness; store: share another replay's
+        paper store (two algos' accounts side by side); toi_store: the algo's records store (default in memory)."""
         self.px, self.db = load(day)
         self.day, self.expiry = day, self.px["expiry"]
         self.now = datetime.fromisoformat(f"{day}T09:14:00").replace(tzinfo=IST)
         self.tmp = tempfile.mkdtemp()
-        self.store = PaperJsonStore(self.tmp)
-        self.toi = MemoryToiStore()
+        self.store = store or PaperJsonStore(self.tmp)
+        self.toi = toi_store or MemoryToiStore()
         if settings:
             self.toi.save_settings(dict(settings), self.now)
         self.inst = Instruments(self.expiry, self.px["options"], self.px.get("lotSize") or 65)

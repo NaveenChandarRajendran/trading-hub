@@ -56,6 +56,7 @@ import scalper_api
 import algo_config
 import orb_config as orb_cfg
 import orb_quick_config as orbq_cfg
+import toi_tight_config as tight_cfg
 import trending_oi_algo_config as toi_cfg
 import dashboard_api
 import dashboard_levels_api
@@ -96,13 +97,14 @@ class TokenBody(BaseModel):
     accessToken: str
 
 
-def strategy_live(paper, algo, st, options=None, toi=None, orb=None, orbq=None):
+def strategy_live(paper, algo, st, options=None, toi=None, orb=None, orbq=None, tight=None):
     """(unbooked P&L, open positions) of a strategy today: its paper Book, an algo's broker (the Trending OI Algo's or
     the ORB Algo's for its own account, else the OI breakout algo's), or its options engine."""
     if st["kind"] == "options":
         return options.live(st) if options else (0.0, 0)
     if st["kind"] == "algo":
-        for svc, name in ((toi, toi_cfg.STRATEGY_NAME), (orb, orb_cfg.STRATEGY_NAME), (orbq, orbq_cfg.STRATEGY_NAME)):
+        for svc, name in ((toi, toi_cfg.STRATEGY_NAME), (orb, orb_cfg.STRATEGY_NAME), (orbq, orbq_cfg.STRATEGY_NAME),
+                          (tight, tight_cfg.STRATEGY_NAME)):
             if svc is not None and svc.broker is not None and svc.broker.account.get("strategy_id") == st["id"]:
                 algo = svc
                 break
@@ -119,7 +121,7 @@ def strategy_live(paper, algo, st, options=None, toi=None, orb=None, orbq=None):
 
 
 def create_app(tracker, track=(), security_ids=None, paper=None, instruments=None, algo_mode=None, scalper=None, *, auth,
-               ui_dir=None, toi_mode=None, orb_mode=None, telegram=None, orb_quick_mode=None):
+               ui_dir=None, toi_mode=None, orb_mode=None, telegram=None, orb_quick_mode=None, toi_tight_mode=None):
     """telegram: {"token", "chat_id", "user"} starts the PAPER-only Telegram bot (ADR 0015; needs paper), or a
     function (paper, strategies) -> bot with start() / stop() (tests). None: no bot.
     paper: optional paper_api.PaperService; its routes and feed are added when given.
@@ -236,8 +238,10 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             check_token=getattr(tracker.client, "check_token", None)),
             clock=paper.clock, mode=algo_mode)
 
-    toi = None
-    if paper and toi_mode in ("paper", "signals") and getattr(paper.store, "pg", None) is not None:
+    toi = tight = None
+    want_toi = toi_mode in ("paper", "signals")
+    want_tight = toi_tight_mode in ("paper", "signals")  # Trending OI Algo – Tight Exits (ADR 0019)
+    if paper and (want_toi or want_tight) and getattr(paper.store, "pg", None) is not None:
         from toi_algo_service import ToiAlgoService, ToiData
         from toi_algo_store import PgToiStore
 
@@ -257,11 +261,30 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             entry, _cached = tracker.chains.get("NIFTY", expiry)
             return {"spot": entry.chain["spot"], "oc": entry.chain["oc"], "lotSize": lot_size("NIFTY", expiry)}
 
-        toi = ToiAlgoService(paper.store, PgToiStore(paper.store.pg), paper, paper.instruments, ToiData(
+        hist_cache, hist_lock = {}, threading.Lock()
+
+        def shared_history(future_id=None):
+            """Dhan history asked by both Trending OI algos at their start / restart: one call per minute and contract,
+            so the second algo never doubles the rate-limited history requests."""
+            key = (future_id, datetime.now(IST).strftime("%Y-%m-%d %H:%M"))
+            with hist_lock:
+                if key not in hist_cache:
+                    if len(hist_cache) > 8:
+                        hist_cache.clear()
+                    hist_cache[key] = toi_history(future_id)
+                return [dict(c) for c in hist_cache[key]]
+
+        toi_data = ToiData(  # one data source for both algos: same feed values, caches and history (no 2nd Dhan load)
             expiries=lambda: get_expiries("NIFTY"), chain=toi_chain, trending_rows=toi_trending,
-            intraday=lambda: toi_history(), future_intraday=lambda sid: toi_history(sid),
+            intraday=lambda: shared_history(), future_intraday=lambda sid: shared_history(sid),
             futures=lambda: paper.instruments.futures() if hasattr(paper.instruments, "futures") else [],
-            levels=toi_levels, token_expired=lambda: tracker.client.token_expired), clock=paper.clock, mode=toi_mode)
+            levels=toi_levels, token_expired=lambda: tracker.client.token_expired)
+        if want_toi:
+            toi = ToiAlgoService(paper.store, PgToiStore(paper.store.pg), paper, paper.instruments, toi_data,
+                                 clock=paper.clock, mode=toi_mode)
+        if want_tight:
+            tight = ToiAlgoService(paper.store, PgToiStore(paper.store.pg, prefix=tight_cfg.TABLE_PREFIX, slug=tight_cfg.SLUG),
+                                   paper, paper.instruments, toi_data, clock=paper.clock, mode=toi_tight_mode, config=tight_cfg)
 
     def orb_history():  # from 09:00: from 09:15:00 Dhan leaves out the first day's 09:15 candle; toDate is exclusive
         sessions = recent_sessions(datetime.now(IST).date())
@@ -311,6 +334,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             algo.start()
         if toi:
             toi.start()
+        if tight:
+            tight.start()
         if orb:
             orb.start()
         if orbq:
@@ -333,7 +358,7 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             bot.stop()
         if scalper:
             scalper.stop()
-        for svc in (algo, toi, orb, orbq):
+        for svc in (algo, toi, orb, orbq, tight):
             if svc:
                 svc.stop_thread()
         if paper:
@@ -510,7 +535,7 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
     if paper:
         strategies = Strategies(paper.store, paper.clock, books=paper)
         paper_api.register(app, paper, strategies)
-        live = lambda st: strategy_live(paper, algo, st, options, toi, orb, orbq)  # noqa: E731
+        live = lambda st: strategy_live(paper, algo, st, options, toi, orb, orbq, tight)  # noqa: E731
         strategies_api.register(app, strategies, live=live)
         growth_plans_api.register(app, Plans(paper.store, strategies, paper.clock), live=live)
         builder_api.register(app, Drafts(paper.store, paper.clock), paper, strategies,
@@ -523,6 +548,7 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             algos = [alert("ORB Quick", orbq_cfg.ACCOUNT_NAME, orbq, orb_quick_mode),
                      alert("ORB Algo", orb_cfg.ACCOUNT_NAME, orb, orb_mode),
                      alert("Trending OI Algo", toi_cfg.ACCOUNT_NAME, toi, toi_mode),
+                     alert("Trending OI – Tight Exits", tight_cfg.ACCOUNT_NAME, tight, toi_tight_mode),
                      alert("OI Breakout Algo", algo_config.ACCOUNT_NAME, algo, algo_mode)]
             bot = (telegram(paper, strategies) if callable(telegram)
                    else telegram_bot_for(telegram, paper, strategies, auth, algos))
@@ -537,7 +563,11 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         import toi_algo_api
         toi_algo_api.register(app, toi)
         app.state.toi_algo = toi
-    if algo or toi or orb or orbq:  # the Algos hub: one API shape over every algo (algos_api.py, adapters in algo_adapters.py)
+    if tight:
+        import toi_algo_api
+        toi_algo_api.register(app, tight, prefix="/api/toi-tight")
+        app.state.toi_tight = tight
+    if algo or toi or orb or orbq or tight:  # the Algos hub: one API shape over every algo (algos_api.py, adapters in algo_adapters.py)
         import algo_adapters
         import algos_api
         from algo_settings import MemorySettings, PgSettings
@@ -547,6 +577,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             adapters["oi-breakout"] = algo_adapters.OiBreakoutAdapter(algo, PgSettings(pg) if pg is not None else MemorySettings())
         if toi:
             adapters["trending-oi"] = algo_adapters.ToiAdapter(toi)
+        if tight:
+            adapters[tight_cfg.SLUG] = algo_adapters.ToiTightAdapter(tight)
         if orb:
             adapters["orb"] = algo_adapters.OrbAdapter(orb)
             app.state.orb_algo = orb
@@ -634,6 +666,10 @@ def main():
     if toi_cfg.MODE != "off":
         ensure_toi_strategy(store, toi_cfg.STRATEGY_NAME, toi_cfg.CAPITAL, datetime.now(IST), log=logging.getLogger("main").info)
     logging.getLogger("main").info("Trending OI Algo: TOI_ALGO_MODE=%s (paper orders only, never real orders)", toi_cfg.MODE)
+    if tight_cfg.MODE != "off":
+        ensure_algo_strategy(store, tight_cfg.STRATEGY_NAME, tight_cfg.CAPITAL, datetime.now(IST), log=logging.getLogger("main").info)
+    logging.getLogger("main").info("Trending OI Algo – Tight Exits: TOI_TIGHT_MODE=%s (paper orders only, never real orders)",
+                                   tight_cfg.MODE)
     if orb_cfg.MODE != "off":
         ensure_algo_strategy(store, orb_cfg.STRATEGY_NAME, orb_cfg.CAPITAL, datetime.now(IST), log=logging.getLogger("main").info)
     logging.getLogger("main").info("ORB Algo: ORB_ALGO_MODE=%s (paper orders only, never real orders)", orb_cfg.MODE)
@@ -644,7 +680,7 @@ def main():
     logging.getLogger("main").info("Open http://%s:%s and log in (users: scripts/create_user.py)", a.host, a.port)
     uvicorn.run(create_app(tracker, track, paper=paper, algo_mode=algo_config.MODE, scalper=True, auth=auth,
                            ui_dir=UI_DIR, toi_mode=toi_cfg.MODE, orb_mode=orb_cfg.MODE, telegram=telegram_config(),
-                           orb_quick_mode=orbq_cfg.MODE),
+                           orb_quick_mode=orbq_cfg.MODE, toi_tight_mode=tight_cfg.MODE),
                 host=a.host, port=a.port, log_level="info")
 
 

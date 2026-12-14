@@ -518,6 +518,51 @@ CREATE TABLE IF NOT EXISTS toi_algo_settings (
     updated_at  timestamptz NOT NULL
 );
 
+-- Trending OI Algo – Tight Exits (toi_tight_config.py, docs/strategies/trending-oi-algo-tight.md, ADR 0019): the same
+-- tables under its own prefix (toi_algo_store.PgToiStore(prefix="toi_tight")); the classic algo's toi_algo_* untouched.
+CREATE TABLE IF NOT EXISTS toi_tight_events (
+    id          bigserial   PRIMARY KEY,
+    trade_date  date        NOT NULL,
+    ts          timestamptz NOT NULL,
+    type        text        NOT NULL,       -- noTrade | clear | skip | entry | add | partial | stopMove | exit | info | settings | feed | heartbeat | error | levels | halt
+    side        text,                       -- CE | PE
+    message     text        NOT NULL,
+    details     jsonb       NOT NULL DEFAULT '{}'
+);
+CREATE INDEX IF NOT EXISTS toi_tight_events_day ON toi_tight_events (trade_date, id);
+CREATE TABLE IF NOT EXISTS toi_tight_state (
+    trade_date  date        PRIMARY KEY,
+    state       jsonb       NOT NULL,
+    updated_at  timestamptz NOT NULL
+);
+CREATE TABLE IF NOT EXISTS toi_tight_candles (
+    trade_date   date             NOT NULL,
+    candle_start timestamptz      NOT NULL,
+    open double precision, high double precision, low double precision, close double precision,
+    supertrend   double precision,
+    st_up        boolean,
+    vwap         double precision,  -- index terms
+    vwap_future  double precision,
+    basis        double precision,  -- future - index at the candle's close
+    rsi          double precision,
+    toi_strength double precision,
+    toi_sentiment text,
+    no_trade     text,
+    PRIMARY KEY (trade_date, candle_start)
+);
+CREATE TABLE IF NOT EXISTS toi_tight_daily_summary (
+    trade_date  date             PRIMARY KEY,
+    trades      integer          NOT NULL,
+    wins        integer          NOT NULL,
+    losses      integer          NOT NULL,
+    adds        integer          NOT NULL,
+    partials    integer          NOT NULL,
+    gross_pnl   double precision NOT NULL,
+    charges     double precision NOT NULL,
+    net_pnl     double precision NOT NULL,
+    updated_at  timestamptz      NOT NULL
+);
+
 -- Every algo's editable settings (algo_settings.py, the Algos hub's Settings tab). Defaults stay in each algo's config
 -- file; a row holds only the overrides. Every change is logged with old -> new, the time and the user.
 CREATE TABLE IF NOT EXISTS th_algo_settings (
