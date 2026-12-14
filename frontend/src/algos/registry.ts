@@ -56,6 +56,16 @@ export const ALGOS: AlgoEntry[] = [
     rulesDoc: 'trending-oi-algo',
     overview: lazy(() => import('./trending-oi/Overview')),
   },
+  {
+    slug: 'trending-oi-tight',
+    name: 'Trending OI – Tight Exits',
+    category: 'intraday',
+    description: 'Trending OI entries with tight exits: premium stop, risk sizing, profit-lock ladder, 1R partial, premium trail, time / day / week stops.',
+    instruments: 'NIFTY options (1 ITM, risk-sized)',
+    strategyName: 'Trending OI Algo – Tight Exits',
+    rulesDoc: 'trending-oi-algo-tight',
+    overview: lazy(() => import('./trending-oi-tight/Overview')),
+  },
 ];
 
 export const ALGO_SLUGS = ALGOS.map((a) => a.slug);

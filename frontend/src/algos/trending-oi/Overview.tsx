@@ -1,10 +1,11 @@
 // Trending OI Algo · Overview: what is happening now. Today's direction, the no-trade reason, indicators, OI levels and the
 // open position (stop, next partial exit, adds used, live P&L). Status, kill switch, log, trades, reports and settings are
 // the hub's shared header and tabs (src/algos/AlgoTabs.tsx). Rules: docs/strategies/trending-oi-algo.md.
+import type { ReactNode } from 'react';
 import { inr, signed } from '../../shared/grid';
 import { Alert, EmptyState, Pill, Stat } from '../../shared/ui';
 import { useLoad } from '../useLoad';
-import { toiApi } from './logic/api';
+import { toiApi, type ToiStatus } from './logic/api';
 import { directionText } from './logic/view';
 import '../oi-breakout/overview.css';
 import './overview.css';
@@ -15,7 +16,13 @@ const LEVELS = ['S3', 'S2', 'S1', 'R1', 'R2', 'R3'];
 const istHm = (epochSec: number) => new Date(epochSec * 1000).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata' });
 
 export default function TrendingOiOverview() {
-  const s = useLoad((sig) => toiApi.status(sig), [], 5000);
+  return <ToiOverview load={toiApi.status} />;
+}
+
+/** The Trending OI Overview over any profile's status route (the classic algo's, or Tight Exits' with its own card
+ *  after the open position via `extra`). */
+export function ToiOverview({ load, extra }: { load: (signal?: AbortSignal) => Promise<ToiStatus>; extra?: (st: ToiStatus) => ReactNode }) {
+  const s = useLoad((sig) => load(sig), [], 5000);
   const st = s.data;
   if (!st) return s.error ? <Alert kind="error">{s.error}</Alert> : <EmptyState>Loading the algo…</EmptyState>;
   const { meta, indicators: ind, open: o } = st;
@@ -66,6 +73,7 @@ export default function TrendingOiOverview() {
           </div>
         )}
       </section>
+      {extra?.(st)}
     </div>
   );
 }
