@@ -118,37 +118,30 @@ def replay_trades(r):
     return out
 
 
-# Tight v2 (Naveen, 14-Dec): settings only - time stop off (timeStopR 0: "0R in favour" is reached at once), premium
-# stop off (premiumStopPct 100: the stop would sit at a premium of 0, which an option never trades at; the risk
-# estimate then uses the index stop alone), entry 2 lots. "The risk check only skips a trade, no size-down" has no
-# setting, so this research run alone wraps size_lots (below); the algo's code is not changed.
-V2_SETTINGS = {"timeStopR": 0.0, "premiumStopPct": 100.0, "entryLots": 2}
-PROFILES = {"classic": (None, {}, False), "tight": (T, {}, False), "tight v2": (T, V2_SETTINGS, True)}
+# Tight v3 (Naveen, 14-Dec), settings only: 2 lots; the index stop capped at maxStopPts = the risk cap / (2 lots x 65 x
+# delta) - history has no greeks, so the 0.6 fallback for every trade; a trade that wouldn't fit is skipped (no
+# size-down); time stop off (timeStopMin 0) and premium stop off (premiumStopPct 0); everything else as TIGHT (ladder,
+# averaging off, partial at 1R / the first level, final target, premium trail, day / week stops).
+DELTA = 0.6
 
 
-def _skip_not_size_down(orig):
-    def size(s, lot_size, delta, stop_pts, price, day_net):
-        lots, text = orig(s, lot_size, delta, stop_pts, price, day_net)
-        full = int(s["entryLots"])
-        return (full if lots >= full else 0), text + ("" if lots >= full else f"; v2: under {full} lots -> skipped, no size-down")
-    return size
+def v3(cap):
+    pts = int(cap / (2 * LOT * DELTA) * 100) / 100  # rounded down: 2 lots at the cap never exceed it
+    return (T, {"entryLots": 2, "riskPerTradeMax": float(cap), "riskSkipNotSizeDown": True, "maxStopPts": pts,
+                "timeStopMin": 0, "premiumStopPct": 0.0})
+
+
+PROFILES = {"classic": (None, {}), "tight": (T, {}), "v3 ₹5k": v3(5000), "v3 ₹6k": v3(6000), "v3 ₹8k": v3(8000)}
 
 
 def run_day(d, profile, store):
-    import toi_algo_logic as L
-    config, settings, v2 = PROFILES[profile]
+    config, settings = PROFILES[profile]
     make = (lambda **kw: ToiAlgoService(**kw, config=config)) if config else None
-    orig = L.size_lots
-    if v2:
-        L.size_lots = _skip_not_size_down(orig)
+    r = Replay(d["day"], make=make, store=store, data=(d, d), path="nearer", stored=True, settings=settings or None).run()
     try:
-        r = Replay(d["day"], make=make, store=store, data=(d, d), path="nearer", stored=True, settings=settings or None).run()
-        try:
-            return replay_trades(r), r.events(), r.svc.broker.funds() if r.svc.broker else {}
-        finally:
-            r.close()
+        return replay_trades(r), r.events(), r.svc.broker.funds() if r.svc.broker else {}
     finally:
-        L.size_lots = orig
+        r.close()
 
 
 def sells_text(t, profile=None):
@@ -357,7 +350,7 @@ def report(days, ok_days, skipped, check_lines, frm, to, rebuild_note):
                             and any(w in e["message"] for w in ("risk too large", "week stop", "day stop"))) or e["type"] == "halt":
                         skip_lines[p].append((day, e["time"], e["message"]))
     st = {p: stats([x for d in ok_days for x in res[p][d]["trades"]], day_net[p]) for p in names}
-    col = {"classic": "CLASSIC", "tight": "TIGHT", "tight v2": "TIGHT v2"}
+    col = {p: p.upper() if p in ("classic", "tight") else p for p in names}
 
     md.append(f"# Trending OI Algo: CLASSIC vs TIGHT exits, replay {frm} to {to}\n")
     md.append("Research only (14-Dec-2026): no rule or default was changed from these results. Read-only on the live database.\n")
@@ -366,14 +359,14 @@ def report(days, ok_days, skipped, check_lines, frm, to, rebuild_note):
            "  - CLASSIC = the Trending OI Algo's defaults; TIGHT = `toi_tight_config`.",
            "  - Fills and charges come from the paper engine.",
            "  - Each profile runs through all days in one paper account (₹5,00,000), so the week stop and capital carry over.",
-           "- **TIGHT v2** = TIGHT with settings only:",
-           "  - time stop off (`timeStopR` 0);",
-           "  - premium stop off (`premiumStopPct` 100: the stop would sit at a premium of 0, and the risk estimate then uses "
-           "the index stop alone);",
-           "  - entry lots 2.",
-           "  - \"The risk check only skips a trade, no size-down\" has no setting. For this run alone, the research script "
-           "wraps `size_lots`: under 2 lots → no entry. The algo's code is unchanged. (On the Settings page premiumStopPct "
-           "is capped at 90.)",
+           "- **v3** (settings only, three risk caps ₹5,000 / ₹6,000 / ₹8,000):",
+           "  - 2 lots; a trade that wouldn't fit the cap is skipped, never sized down (`riskSkipNotSizeDown`).",
+           "  - The index stop is capped at `maxStopPts` = cap ÷ (2 × 65 × delta): **64.10 / 76.92 / 102.56 points**. "
+           "History has no greeks, so every trade uses the 0.6 fallback; live would use Dhan's delta at entry. The stop is "
+           "the nearer of that cap and the day low / high.",
+           "  - Time stop off (`timeStopMin` 0) and premium stop off (`premiumStopPct` 0).",
+           "  - Everything else as TIGHT: the lock ladder, averaging off, half out at 1R or the first level, the rest at the "
+           "second level or 2.5R, the premium trail, the day and week stops, half risk after +₹8,000 on the day.",
            "- **Decisions:** the live algo's own stored 3-minute candles and indicator values (`toi_algo_candles`: OHLC, "
            "Supertrend, VWAP, RSI), its locked levels, and Trending OI rows rebuilt from our stored snapshots as the page showed them each minute.",
            "- **Ticks (assumption):** each NIFTY 1-minute candle (Dhan) is walked open → the extreme nearer the open → the "
@@ -435,22 +428,39 @@ def report(days, ok_days, skipped, check_lines, frm, to, rebuild_note):
               "entries fall on different pullbacks (the max 2 trades a day applies to each separately). 13-Nov: CLASSIC was flat "
               "from 12:56 and re-entered at 13:21, while TIGHT was in until its 13:24 time stop and re-entered at 13:27. 11-Dec: "
               "TIGHT's 11:03 time stop left it flat for the 11:51 pullback, while CLASSIC was still in its first trade.\n")
-    if not any(res["tight v2"][d]["trades"] for d in ok_days):
-        md.append("## TIGHT v2 took no trade: why\n")
-        md += ["The settings as given leave the risk check unable to pass 2 lots:",
-               "- With the premium stop off, the estimated loss per lot is the index stop alone: 65 × 0.6 (delta) × the "
-               "points to the stop, which was 77–140 points on these entries (≈ ₹2,990–₹5,450 per lot).",
-               "- Two lots therefore needed ₹5,975–₹10,893 of risk, against `riskPerTradeMax` ₹5,000.",
-               "- With size-down replaced by skip, every entry and every retry was refused (listed below).",
-               "- No other setting was changed to make v2 trade; that would be a different variant.\n"]
+    md.append("## Reading the v3 columns\n")
+    md += ["- **v3 takes entries CLASSIC skips.** CLASSIC skips a pullback when its day-high / day-low stop is more than "
+           "0.6 % of spot away (`maxStopPct`). With the stop capped, it's never that far, so v3 enters. In this period that "
+           "added 2-Dec 11:27 and 12:36, 3-Dec 11:03, 4-Dec 14:24 and 8-Dec 11:54, all skipped by CLASSIC at 0.73–0.87 % "
+           "(187–224 points).",
+           "- **The day stop limits the wider caps.** At ₹6k and ₹8k, a losing trade reaches the −₹6,000 day stop "
+           "(realized + unrealized − charges) before its capped index stop. That's why those columns show \"day stop\" exits "
+           "and no index-stop hits. In effect, ₹6,000 is the most any single day can lose in all three v3 runs.",
+           "- **Losses can exceed the cap.** At ₹5k the three stop-outs lost ₹5,262–₹5,376: the charges (≈ ₹100–150 a "
+           "round trip), plus a 1 ITM option moving more than the 0.6 delta assumed for the cap.\n"]
+    md.append("## Which v3 trades hit their capped index stop\n")
+    for p in [n for n in names if n.startswith("v3")]:
+        hits = [(d, x) for d in ok_days for x in res[p][d]["trades"] if any(rule_of(s["why"], p) == "index stop" for s in x["sells"])]
+        md.append(f"**{p}** (stop at most {PROFILES[p][1]['maxStopPts']:g} pts):\n")
+        if not hits:
+            md.append("- none\n")
+            continue
+        for d, x in hits:
+            c = next((y for y in res["classic"][d]["trades"] if y["entryAt"][:5] == x["entryAt"][:5]), None)
+            md.append(f"- {d} {x['entryAt'][:5]} {x['side']} {x['strike']:g}: {sells_text(x, p)}, net {inr(x['net'])}. "
+                      + (f"CLASSIC: {sells_text(c, 'classic')}, net {inr(c['net'])}." if c else "CLASSIC didn't take this entry."))
+        md.append("")
+    md.append("(The earlier \"TIGHT v2\" - time and premium stops off, 2 lots, skip instead of size-down, ₹5,000 risk, no stop "
+              "cap - took no trade: the uncapped index stops needed ₹5,975–₹10,893 for 2 lots. v3 adds the stop cap.)\n")
     for p in names[1:]:
         md.append(f"## {col[p]}: entries skipped or halted\n")
         md += [f"- {d} {t}: {m}" for d, t, m in skip_lines[p]] or ["None."]
         md.append("")
-    md.append("## Which rule produced each exit (TIGHT, TIGHT v2)\n")
-    rules = sorted(set(rule_count["tight"]) | set(rule_count["tight v2"]))
-    md.append("| Rule | TIGHT sales | TIGHT v2 sales |\n|---|---:|---:|")
-    md += [f"| {k} | {rule_count['tight'].get(k, 0)} | {rule_count['tight v2'].get(k, 0)} |" for k in rules]
+    md.append("## Which rule produced each exit\n")
+    others = names[1:]
+    rules = sorted(set().union(*(rule_count[p] for p in others)))
+    md.append("| Rule | " + " | ".join(col[p] for p in others) + " |\n|---|" + "---:|" * len(others))
+    md += [f"| {k} | " + " | ".join(str(rule_count[p].get(k, 0)) for p in others) + " |" for k in rules]
 
     # ------------------------------------------------ excursions
     md.append("\n## Excursions (MAE / MFE) of every CLASSIC replayed trade and every real trade since 12-Nov\n")
