@@ -1,0 +1,98 @@
+[
+{
+"time": "09:18:10",
+"type": "noTrade",
+"side": null,
+"message": "No trade: unclear: Trending OI Bearish 37.5% with 1 dot(s) (need >= 40% and 2 dots)"
+},
+{
+"time": "09:21:10",
+"type": "clear",
+"side": null,
+"message": "Conditions clear: Bearish 54.9% (2 dots) -> PE only"
+},
+{
+"time": "09:30:00",
+"type": "levels",
+"side": null,
+"message": "Levels locked: R1 26,000 R2 26,100 R3 26,200 S1 25,800 S2 25,700 S3 25,500"
+},
+{
+"time": "10:18:10",
+"type": "entry",
+"side": "PE",
+"message": "PE pullback held at VWAP: low 25,916.85 high 25,947.4, close 25,942.1 vs Supertrend 25,978.8 / VWAP 25,955.41; enter PE 2 lots at the next open, stop: index above 26,046.4 (104.3 pts); partial exits: S1 25,800 / S2 25,700"
+},
+{
+"time": "10:18:10",
+"type": "info",
+"side": "PE",
+"message": "Entry filled: 2 lots 26,000 PE @ 131.4"
+},
+{
+"time": "12:16:20",
+"type": "partial",
+"side": "PE",
+"message": "S1 25,800 reached (index 25,798.1): sell 1 of 2 lots; the stop for the rest moves to breakeven, then the Supertrend trail"
+},
+{
+"time": "12:16:20",
+"type": "info",
+"side": "PE",
+"message": "Partial exit filled: 1 lot @ 239.95 (7,055.75); 1 lots left, stop at breakeven 131.4"
+},
+{
+"time": "12:33:10",
+"type": "exit",
+"side": "PE",
+"message": "Supertrend trail: close 25,860.05 above Supertrend 25,799.65: exit the last 1 lots"
+},
+{
+"time": "12:33:10",
+"type": "info",
+"side": "PE",
+"message": "Trade closed: PE P&L 10,370.75"
+},
+{
+"time": "14:42:10",
+"type": "skip",
+"side": "PE",
+"message": "PE pullback held at Supertrend: low 25,855.7 high 25,867.75, close 25,862.3 vs Supertrend 25,877.08 / VWAP 25,902.59; no entry: entries only 09:45-14:30"
+},
+{
+"time": "14:45:10",
+"type": "skip",
+"side": "PE",
+"message": "PE pullback held at Supertrend: low 25,861.4 high 25,869.6, close 25,866.1 vs Supertrend 25,877.08 / VWAP 25,906.29; no entry: entries only 09:45-14:30"
+},
+{
+"time": "14:48:10",
+"type": "skip",
+"side": "PE",
+"message": "PE pullback held at Supertrend: low 25,861 high 25,873.75, close 25,863.15 vs Supertrend 25,877.08 / VWAP 25,912.34; no entry: entries only 09:45-14:30"
+},
+{
+"time": "15:21:10",
+"type": "skip",
+"side": "PE",
+"message": "PE pullback held at Supertrend: low 25,861.55 high 25,869.95, close 25,865.65 vs Supertrend 25,877.08 / VWAP 25,900.96; no entry: entries only 09:45-14:30"
+},
+{
+"time": "15:24:10",
+"type": "skip",
+"side": "PE",
+"message": "PE pullback held at Supertrend: low 25,862.4 high 25,870.95, close 25,865.8 vs Supertrend 25,877.08 / VWAP 25,910.46; no entry: entries only 09:45-14:30"
+},
+{
+"time": "15:27:10",
+"type": "skip",
+"side": "PE",
+"message": "PE pullback held at Supertrend: low 25,861.9 high 25,871.8, close 25,868.35 vs Supertrend 25,877.08 / VWAP 25,913.52; no entry: entries only 09:45-14:30"
+},
+{
+"time": "15:35:20",
+"type": "info",
+"side": null,
+"message": "Daily summary: 1 trades, 1 won, net 10,239.8"
+}
+]
