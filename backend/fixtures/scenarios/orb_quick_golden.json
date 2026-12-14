@@ -1,0 +1,182 @@
+{
+"trades": [
+{
+"trade": "breakout",
+"name": "Breakout",
+"side": "PE",
+"lots": 4,
+"entryAt": "10:03",
+"entrySpot": 25884.8,
+"targetPts": 20.0,
+"stopPts": 10.0,
+"strike": 25950.0,
+"securityId": null,
+"option": "NIFTY 25,950 PE (2026-12-15)",
+"entryPrice": 138.7,
+"qty": 260,
+"best": 142.1,
+"target": 158.7,
+"stop": 128.7,
+"exitAt": "10:04",
+"exitSpot": 25901.2,
+"exitPrice": 128.7,
+"exitReason": "stop",
+"exitWhy": "replay: option low 123.65 reached the stop 128.7 in the 10:04 minute",
+"premiumPts": -10.0,
+"points": -16.4,
+"pnl": -2600.0,
+"charges": 127.29,
+"net": -2727.29
+},
+{
+"trade": "reversal",
+"name": "Reversal",
+"side": "CE",
+"lots": 4,
+"entryAt": "10:06",
+"entrySpot": 25910.7,
+"targetPts": 20.0,
+"stopPts": 10.0,
+"strike": 25850.0,
+"securityId": null,
+"option": "NIFTY 25,850 CE (2026-12-15)",
+"entryPrice": 142.7,
+"qty": 260,
+"best": 143.0,
+"target": 162.7,
+"stop": 132.7,
+"exitAt": "10:07",
+"exitSpot": 25899.35,
+"exitPrice": 132.7,
+"exitReason": "stop",
+"exitWhy": "replay: option low 130.35 reached the stop 132.7 in the 10:07 minute",
+"premiumPts": -10.0,
+"points": -11.35,
+"pnl": -2600.0,
+"charges": 129.75,
+"net": -2729.75
+}
+],
+"events": [
+{
+"time": "09:16:00",
+"kind": "info",
+"trade": "",
+"message": "Day's open 25,989.15 (the 09:15 candle)"
+},
+{
+"time": "09:30:00",
+"kind": "or",
+"trade": "",
+"message": "15m OR locked with the 09:29 candle: high 26,046.4, low 25,897.15, size 149.25 pts"
+},
+{
+"time": "09:30:00",
+"kind": "signal",
+"trade": "breakout",
+"message": "Armed: watching for a close \u2265 26,051.4 (OR high 26,046.4 + 5) \u2192 CE, or \u2264 25,892.15 (OR low 25,897.15 \u2212 5) \u2192 PE"
+},
+{
+"time": "09:36:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:35 candle's low 25,896.9 went below OR low 25,897.15 by its wick only, closed 25,899.55 inside; waiting"
+},
+{
+"time": "09:38:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:37 candle closed 25,895.5, only 1.65 pts below OR low 25,897.15, need 5; waiting"
+},
+{
+"time": "09:39:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:38 candle closed 25,893.6, only 3.55 pts below OR low 25,897.15, need 5; waiting"
+},
+{
+"time": "09:40:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:39 candle closed 25,894.7, only 2.45 pts below OR low 25,897.15, need 5; waiting"
+},
+{
+"time": "09:41:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:40 candle closed 25,895.15, only 2 pts below OR low 25,897.15, need 5; waiting"
+},
+{
+"time": "09:42:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:41 candle's low 25,885.5 went below OR low 25,897.15 by its wick only, closed 25,901.2 inside; waiting"
+},
+{
+"time": "09:43:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 09:42 candle's low 25,894.65 went below OR low 25,897.15 by its wick only, closed 25,921.6 inside; waiting"
+},
+{
+"time": "10:02:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Not a breakout: the 10:01 candle closed 25,896.8, only 0.35 pts below OR low 25,897.15, need 5; waiting"
+},
+{
+"time": "10:03:00",
+"kind": "entry",
+"trade": "breakout",
+"message": "The 10:02 candle closed 25,884.8 \u2264 OR low 25,897.15 \u2212 5 \u2192 buy PE at the next candle: 4 lots (1 ITM); target premium +20, stop \u221210"
+},
+{
+"time": "10:03:00",
+"kind": "info",
+"trade": "breakout",
+"message": "Bought 4 lots (260 qty) NIFTY 25,950 PE (2026-12-15) @ 138.7; target 158.7, stop 128.7 (ATM 25,900, replay fill at the open)"
+},
+{
+"time": "10:04:30",
+"kind": "info",
+"trade": "breakout",
+"message": "Sold PE @ 128.7 (-10 premium pts), spot 25,901.2 (-16.40 pts), P&L -2,600, net -2,727.29. Why: stop"
+},
+{
+"time": "10:04:30",
+"kind": "signal",
+"trade": "reversal",
+"message": "Armed: the breakout's stop hit at 10:04:30; waiting for a close back inside by 5: \u2265 25,902.15 (OR low 25,897.15 + 5) \u2192 buy CE"
+},
+{
+"time": "10:05:00",
+"kind": "info",
+"trade": "reversal",
+"message": "Not a reversal: the 10:04 candle closed 25,901.2, only 4.05 pts back inside above OR low 25,897.15, need 5; waiting"
+},
+{
+"time": "10:06:00",
+"kind": "entry",
+"trade": "reversal",
+"message": "The 10:05 candle closed 25,910.7 \u2265 OR low 25,897.15 + 5, back inside after the breakout's stop \u2192 buy CE at the next candle: 4 lots (1 ITM); target premium +20, stop \u221210"
+},
+{
+"time": "10:06:00",
+"kind": "info",
+"trade": "reversal",
+"message": "Bought 4 lots (260 qty) NIFTY 25,850 CE (2026-12-15) @ 142.7; target 162.7, stop 132.7 (ATM 25,900, replay fill at the open)"
+},
+{
+"time": "10:07:30",
+"kind": "info",
+"trade": "reversal",
+"message": "Sold CE @ 132.7 (-10 premium pts), spot 25,899.35 (-11.35 pts), P&L -2,600, net -2,729.75. Why: stop"
+},
+{
+"time": "10:07:30",
+"kind": "info",
+"trade": "",
+"message": "Done for the day: the reversal closed"
+}
+]
+}

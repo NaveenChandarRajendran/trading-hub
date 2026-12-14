@@ -196,7 +196,7 @@ class JsonStore:
 class PgStore:
     kind = "postgres"
 
-    def __init__(self, dsn, minconn=1, maxconn=4):
+    def __init__(self, dsn, minconn=1, maxconn=10):
         import psycopg2.pool  # imported here so the JSON-only setup does not need psycopg2
 
         self._pool = psycopg2.pool.ThreadedConnectionPool(minconn, maxconn, dsn)
