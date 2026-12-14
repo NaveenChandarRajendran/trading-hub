@@ -1,6 +1,6 @@
 // Trending OI Algo – Tight Exits Overview helpers (pure). Rules: docs/strategies/trending-oi-algo-tight.md.
 import type { Tone } from '../../../shared/ui';
-import type { TightStopKind, TightView } from '../../trending-oi/logic/api';
+import type { TightStopKind, TightView } from './api';
 
 const NAMES: Record<TightStopKind, string> = {
   index: 'Index stop', lock: 'Lock stop', premium: 'Premium stop', breakeven: 'Breakeven', trail: 'Premium trail',

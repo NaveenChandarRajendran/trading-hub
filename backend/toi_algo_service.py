@@ -59,18 +59,12 @@ class ToiData:
 
 
 class ToiAlgoService:
-    def __init__(self, store, toi_store, paper, instruments, data: ToiData, clock, mode=cfg.MODE, holidays=NSE_HOLIDAYS,
-                 config=cfg):
-        """config: the algo's config module - trending_oi_algo_config (the classic Trending OI Algo, the default) or
-        toi_tight_config (Tight Exits: same entries, its exit profile, own account / tables / settings)."""
+    def __init__(self, store, toi_store, paper, instruments, data: ToiData, clock, mode=cfg.MODE, holidays=NSE_HOLIDAYS):
         self.store, self.toi, self.paper, self.instruments, self.data, self.clock = store, toi_store, paper, instruments, data, clock
-        self.cfg = config
-        self.tight = getattr(config, "EXIT_PROFILE", "") == "tight"
-        self.feed_owner = getattr(config, "FEED_OWNER", "toi_algo")
         self.mode, self.holidays = mode, holidays
         self.lock = threading.RLock()
-        self.broker = (AlgoBroker(store, instruments, clock, holidays, variant="TOI", account_name=self.cfg.ACCOUNT_NAME,
-                                  capital=self.cfg.CAPITAL) if mode == "paper" else None)
+        self.broker = (AlgoBroker(store, instruments, clock, holidays, variant="TOI", account_name=cfg.ACCOUNT_NAME,
+                                  capital=cfg.CAPITAL) if mode == "paper" else None)
         self.state, self.day = None, None
         self.minutes, self.fut_minutes = {}, {}  # epoch -> 1-minute candle (index; future with volume)
         self.candles, self.volumes = CandleBuilder(), VolumeBuilder()
@@ -81,9 +75,6 @@ class ToiAlgoService:
         self.stale = False
         self._next_heartbeat = None
         self._summary_day = None
-        self.name = self.cfg.STRATEGY_NAME
-        self.alert_listeners = []  # fn(algo name, text): the Telegram bot's alerts (algo_alerts.py)
-        self._exit_errors, self._exit_alerted, self._squareoff_alerted = {}, None, None
         self._stop = threading.Event()
         self._thread = None
         if paper is not None:
@@ -91,17 +82,14 @@ class ToiAlgoService:
 
     # ------------------------------------------------------------ settings
     def settings(self):
-        out = self.cfg.merged(self.toi.settings())
-        if self.tight:
-            out["exitProfile"] = self.cfg.EXIT_PROFILE  # config only: never a saved / editable setting
-        return out
+        return cfg.merged(self.toi.settings())
 
     def set_settings(self, changes, who="", now=None):
         """Saves overrides; logs every changed key old -> new with the time. Returns the merged settings."""
         now = now or self.clock()
         with self.lock:
             cur = self.settings()
-            bad = [k for k in changes if k not in self.cfg.DEFAULTS]
+            bad = [k for k in changes if k not in cfg.DEFAULTS]
             if bad:
                 raise ValueError(f"unknown setting(s): {', '.join(bad)}")
             diff = {k: (cur[k], v) for k, v in changes.items() if cur[k] != v}
@@ -117,9 +105,9 @@ class ToiAlgoService:
     # ------------------------------------------------------------ lifecycle
     def start(self):
         if self.mode == "off":
-            log.info("%s is off (mode off)", self.name)
+            log.info("Trending OI Algo is off (TOI_ALGO_MODE=off)")
             return
-        self._thread = threading.Thread(target=self._run, name=self.feed_owner.replace("_", "-"), daemon=True)
+        self._thread = threading.Thread(target=self._run, name="toi-algo", daemon=True)
         self._thread.start()
 
     def stop_thread(self):
@@ -230,10 +218,7 @@ class ToiAlgoService:
             o.pop(k, None)
         if held == 0:
             self._record("info", f"Restart: the {o['side']} position is already closed in the paper account", now=now)
-            trip = self._trip(o["securityId"], o)
-            self.state["closed"].append({**o, "exitAt": trip["exitAt"] if trip else now.strftime("%H:%M"),
-                                         "exitPrice": trip["lastSell"] if trip else None,
-                                         "pnl": trip["pnl"] if trip else None})
+            self.state["closed"].append({**o, "exitAt": now.strftime("%H:%M"), "pnl": None})
             self.state["open"] = None
         elif held != o["lots"]:
             self._record("info", f"Restart: {o['lots']} lots in the state, {held} in the paper account: using {held}", now=now)
@@ -267,8 +252,6 @@ class ToiAlgoService:
             c = self.candles.on_tick(("I", sid), ltp, now)
             if c:
                 self.minutes[c["time"]] = c
-            if self.tight and self.state:
-                self._limits(now, self.settings())
             if self.state and self.state.get("open"):
                 o = self.state["open"]
                 opt = self.broker.ltp(o["securityId"]) if self.broker and o.get("securityId") else None
@@ -292,13 +275,13 @@ class ToiAlgoService:
             keys.add((FNO, self.fut["securityId"]))
         keys |= {(FNO, sid) for sid in self.watch_ids}
         if self.paper is not None:
-            self.paper.set_feed_keys(self.feed_owner, keys)
+            self.paper.set_feed_keys("toi_algo", keys)
 
     def _watch_strikes(self):
         """Keep 1 ITM / ATM / 2 ITM of both sides around spot (and the open option) subscribed."""
         if self.spot is None or not self.expiry:
             return
-        rows = self.instruments.chain(self.cfg.SYMBOL, self.expiry)
+        rows = self.instruments.chain(cfg.SYMBOL, self.expiry)
         strikes = [r["strike"] for r in rows]
         by = {(r["strike"], t): (r[t.lower()] or {}).get("securityId") for r in rows for t in ("CE", "PE")}
         ids = {}
@@ -324,50 +307,28 @@ class ToiAlgoService:
                 self.broker.on_time(now)
             self._watch_strikes()
             self._feed_watch(now)
-            if self.state.get("levels") is None and now.time() >= self.cfg.LEVELS_AT:
+            if self.state.get("levels") is None and now.time() >= cfg.LEVELS_AT:
                 self._lock_levels(now)
             end = self._last_closed_end(now)
             if end and epoch(end) > self.state.get("lastCandle", 0) and now - end >= timedelta(seconds=10):
                 self.state["lastCandle"] = epoch(end)
                 self._close_candle(end, now, s)
-            if self.tight and in_session(now):
-                self._limits(now, s)
-                o = self.state.get("open")
-                if o and self.spot is not None and now.time() < self.cfg.hhmm(s["squareOff"]):
-                    opt = self.broker.ltp(o["securityId"]) if self.broker and o.get("securityId") else None
-                    self._emit(L.on_tick(self.state, self.spot, now, s, opt), now)
-            if self.state.get("open") and self.spot is not None and now.time() >= self.cfg.hhmm(s["squareOff"]):
+            if self.state.get("open") and self.spot is not None and now.time() >= cfg.hhmm(s["squareOff"]):
                 o = self.state["open"]
                 opt = self.broker.ltp(o["securityId"]) if self.broker and o.get("securityId") else None
                 self._emit(L.on_tick(self.state, self.spot, now, s, opt), now)
-            self._squareoff_watch(now, s)
             self._heartbeat(now)
             if now.time() >= SUMMARY_AT and self._summary_day != self.day:
                 self._summary_day = self.day
                 self.write_summary(now)
 
-    def _squareoff_watch(self, now, s):
-        """A minute after the square-off the algo's account must be flat and its trade closed: if not, say so (once a
-        day) instead of waiting silently."""
-        due = (datetime.combine(now.date(), self.cfg.hhmm(s["squareOff"])) + timedelta(minutes=1)).time()
-        if now.time() < due or self._squareoff_alerted == self.day:
-            return
-        o = self.state.get("open")
-        held = (self.broker.open_qty(o["securityId"]) if self.broker and o and o.get("securityId") else 0)
-        if o or held:
-            self._squareoff_alerted = self.day
-            msg = (f"Square-off: still open at {now:%H:%M} ({o['side'] if o else ''} {o['lots'] if o else ''} lots in the "
-                   f"state, {held} qty in the paper account)")
-            self._record("error", msg, now=now)
-            self._alert(f"⚠️ {self.name}: {msg}")
-
     def _feed_watch(self, now):
         stale = (in_session(now) and now.time() >= dtime(9, 16)
-                 and (self.last_tick is None or (now - self.last_tick).total_seconds() > self.cfg.STALE_NO_ENTRY_SEC))
+                 and (self.last_tick is None or (now - self.last_tick).total_seconds() > cfg.STALE_NO_ENTRY_SEC))
         if stale != self.stale:
             self.stale = stale
             self._record("feed", "Live feed stale: no index tick for over "
-                                 f"{self.cfg.STALE_NO_ENTRY_SEC} s, no new entries" if stale else "Live feed back", now=now)
+                                 f"{cfg.STALE_NO_ENTRY_SEC} s, no new entries" if stale else "Live feed back", now=now)
 
     def _heartbeat(self, now):
         if not in_session(now):
@@ -390,7 +351,7 @@ class ToiAlgoService:
                 ch = self.data.chain(self.expiry)
                 lv = {}
                 for side in ("R", "S"):
-                    for i, (k, _oi) in enumerate(rank_levels(side_oi(ch["oc"], side), ch["spot"], side, self.cfg.LEVEL_RANGE), 1):
+                    for i, (k, _oi) in enumerate(rank_levels(side_oi(ch["oc"], side), ch["spot"], side, cfg.LEVEL_RANGE), 1):
                         lv[f"{side}{i}"] = k
             except Exception as e:
                 self._error("levels", e)
@@ -422,7 +383,6 @@ class ToiAlgoService:
         ind = self.indicators(end)
         if ind is None:
             return
-        self._week_check(now, s)
         today = today_only(ind["five"], end.date())
         rows = []
         try:
@@ -437,7 +397,7 @@ class ToiAlgoService:
         c = {"now": end, "candle": ind["candle"], "spot": ind["candle"]["close"], "st": ind["st"], "vwap": ind["vwap"],
              "rsi": ind["rsi"], "rows": rows, "dayLow": min(x["low"] for x in today) if today else None,
              "dayHigh": max(x["high"] for x in today) if today else None, "dayPnl": self.broker.day_pnl() if self.broker else 0.0,
-             "capital": self.cfg.CAPITAL, "stale": self.stale, "halted": self.state.get("halted", False),
+             "capital": cfg.CAPITAL, "stale": self.stale, "halted": self.state.get("halted", False),
              "optionLtp": opt_ltp, "delta": delta, "lotSize": lot}
         self._emit(L.on_candle(self.state, c, s), now, c)
         last_row = rows[-1] if rows else {}
@@ -476,7 +436,7 @@ class ToiAlgoService:
         return why
 
     def _security(self, strike, side):
-        for r in self.instruments.chain(self.cfg.SYMBOL, self.expiry):
+        for r in self.instruments.chain(cfg.SYMBOL, self.expiry):
             if r["strike"] == float(strike):
                 return (r[side.lower()] or {}).get("securityId")
         return None
@@ -498,25 +458,13 @@ class ToiAlgoService:
                 return L.on_entry_failed(self.state, f"{L.fmt(strike)} {a['side']} not in Dhan's instrument list")
             self.watch_ids[sid] = (strike, a["side"])
             self._subscribe()
-            sized = []
-            if self.tight:  # rules 3 / 11: the size from the risk, with this strike's price and delta
-                lots, text = self._size(ch, strike, a["side"], sid, s)
-                if lots <= 0:
-                    return [L.event("skip", f"No entry: risk too large: {text}", side=a["side"])] + L.on_entry_failed(
-                        self.state, f"risk too large ({text})")
-                self.state["open"]["lots"] = a["lots"] = lots
-                sized = [L.event("info", f"Size: {text}", side=a["side"])]
             if self.mode != "paper":
                 leg = (ch["oc"].get(float(strike)) or {}).get(a["side"].lower()) or {}
-                return sized + L.on_filled(self.state, strike, sid, float(leg.get("last_price") or 0),
-                                           (note + "; " if note else "") + "signals only", now=now)
-            try:
-                order = self.broker.buy(sid, a["lots"], now, f"{SOURCE_SETUP} entry {a['side']}")
-            except Exception as e:
-                return L.on_entry_failed(self.state, f"paper order refused: {e}")
+                return L.on_filled(self.state, strike, sid, float(leg.get("last_price") or 0), (note + "; " if note else "") + "signals only")
+            order = self.broker.buy(sid, a["lots"], now, f"{SOURCE_SETUP} entry {a['side']}")
             if order["status"] != "FILLED":
                 return L.on_entry_failed(self.state, f"paper order {order['status']}: {order.get('reason') or ''}")
-            return sized + L.on_filled(self.state, strike, sid, order["avg_price"], note, now=now)
+            return L.on_filled(self.state, strike, sid, order["avg_price"], note)
         o = self.state.get("open")
         if o is None:
             return []
@@ -524,133 +472,25 @@ class ToiAlgoService:
         if do == "add":
             if self.mode != "paper":
                 return L.on_add_filled(self.state, a["lots"], (c or {}).get("optionLtp") or o["avg"])
-            try:
-                order = self.broker.buy(sid, a["lots"], now, f"{SOURCE_SETUP} add ({a['kind']})")
-            except Exception as e:  # e.g. the engine refusing orders: the add is dropped, the trade goes on
-                return L.on_add_failed(self.state, f"paper order refused: {e}")
+            order = self.broker.buy(sid, a["lots"], now, f"{SOURCE_SETUP} add ({a['kind']})")
             if order["status"] != "FILLED":
                 return L.on_add_failed(self.state, f"paper order {order['status']}: {order.get('reason') or ''}")
             return L.on_add_filled(self.state, a["lots"], order["avg_price"])
         if do == "partial":
-            if self.mode != "paper":
-                price = self.broker.ltp(sid) if self.broker else o["avg"]
-            elif self.broker.open_qty(sid) == 0:  # already flat (the engine's square-off): close from its last sell
-                return self._close_from_engine(o, sid, lot, a.get("spot"), now, f"partial {a['level']}")
-            else:
-                try:
-                    price = self.broker.sell(sid, a["lots"], now, f"{SOURCE_SETUP} partial {a['level']}")
-                except Exception as e:
-                    self._exit_failed(o, f"Partial exit ({a['level']})", str(e), now)
-                    return L.on_partial_failed(self.state, str(e))
+            price = (self.broker.sell(sid, a["lots"], now, f"{SOURCE_SETUP} partial {a['level']}") if self.mode == "paper"
+                     else (self.broker.ltp(sid) if self.broker else o["avg"]))
             if price is None:
                 return L.on_partial_failed(self.state, "no buyers in the book")
             return L.on_partial_filled(self.state, a["lots"], price, round((price - o["avg"]) * a["lots"] * lot, 2))
         if do == "exit":
-            if self.mode != "paper":
-                price = o.get("avg")
-            elif self.broker.open_qty(sid) == 0:  # already flat (the engine's square-off): close from its last sell
-                return self._close_from_engine(o, sid, lot, a.get("spot"), now, a["reason"])
-            else:
-                try:
-                    if now >= self._engine_square_off(now):  # the engine takes no new orders now: its own square-off sells
-                        self.broker.on_time(now)
-                        price = self.broker.last_sell_price(sid) if self.broker.open_qty(sid) == 0 else None
-                    else:
-                        price = self.broker.exit(sid, now, f"{SOURCE_SETUP} {a['reason']}")
-                except Exception as e:
-                    price = None
-                    self._exit_failed(o, f"Exit ({a['reason']})", str(e), now)
-                    return []
+            price = self.broker.exit(sid, now, f"{SOURCE_SETUP} {a['reason']}") if self.mode == "paper" else o.get("avg")
             if price is None:
-                self._exit_failed(o, f"Exit ({a['reason']})", "no buyers in the book", now)
+                o.pop("exiting", None)  # no fill (no bid): tried again on the next tick
+                self._record("error", f"Exit ({a['reason']}) not filled: no buyers in the book; retrying", side=o["side"], now=now)
                 return []
-            self._exit_alerted = None
             pnl = round(o.get("booked", 0.0) + (price - o["avg"]) * o["lots"] * lot, 2)
             return L.on_exited(self.state, a.get("spot"), pnl, now)
         return []
-
-    def _size(self, ch, strike, side, sid, s):
-        leg = (ch["oc"].get(float(strike)) or {}).get(side.lower()) or {}
-        price = (self.broker.ltp(sid) if self.broker else None) or float(leg.get("last_price") or 0)
-        d = (leg.get("greeks") or {}).get("delta")
-        delta = abs(float(d)) if d else s["deltaFallback"]
-        lot = ch.get("lotSize") or (self.instruments.get(sid) or {}).get("lotSize") or 65
-        day_net = self.broker.day_pnl() if self.broker else 0.0
-        return L.size_lots(s, lot, delta, self.state["open"]["risk"], price, day_net)
-
-    def _limits(self, now, s):
-        """Tight Exits rules 9 / 10 on this algo's own account only: the hard day stop (exit + halt, on every tick) and
-        the week stop (no entries until next Monday). The halts are kept in the state, so a restart keeps them."""
-        if not self.tight or not self.broker or not self.state:
-            return
-        pnl = self.broker.day_pnl()
-        if pnl <= -s["dayLossExit"] and not self.state.get("dayHalt"):
-            self._emit(L.day_stop(self.state, self.spot, pnl, s["dayLossExit"]), now)
-            self._alert(f"⛔ {self.name}: day stop, P&L {L.fmt(pnl)} reached -{L.fmt(s['dayLossExit'])}; no new entries today")
-
-    def week_net(self, now):
-        """This account's net from Monday to now: earlier days' realized - charges + today's day P&L."""
-        monday = (now.date() - timedelta(days=now.weekday())).isoformat()
-        yesterday = (now.date() - timedelta(days=1)).isoformat()
-        accs = [a["id"] for a in self.store.accounts() if a.get("name") == self.cfg.ACCOUNT_NAME]
-        before = sum(r["realized"] - r["charges"] for acc in accs for r in self.store.day_summary(acc, monday, yesterday)) \
-            if monday <= yesterday else 0.0
-        return round(before + (self.broker.day_pnl() if self.broker else 0.0), 2)
-
-    def _week_check(self, now, s):
-        if not self.tight or not self.broker or self.state.get("weekHalt"):
-            return
-        net = self.week_net(now)
-        if net <= -s["weekLossStop"]:
-            self.state["weekHalt"] = f"week stop: net since Monday {L.fmt(net)} <= -{L.fmt(s['weekLossStop'])}: no new entries until next Monday"
-            self._record("halt", f"Week stop: net since Monday {L.fmt(net)} reached -{L.fmt(s['weekLossStop'])}: no new "
-                                 "entries until next Monday (an open trade keeps its own exits)", now=now)
-            self._alert(f"⛔ {self.name}: week stop, net since Monday {L.fmt(net)}; no new entries until next Monday")
-            self._save(now)
-
-    def _engine_square_off(self, now):
-        at = self.broker.engine.square_off_at if self.broker and self.broker.engine else dtime(15, 15)
-        return now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
-
-    def _close_from_engine(self, o, sid, lot, spot, now, why):
-        """The paper account is already flat in the open option (the engine's own square-off sold it, or a fill
-        landed while the exit errored): the trade closes at the engine's last sell, P&L from the paper fills."""
-        price = self.broker.last_sell_price(sid)
-        trip = self._trip(sid, o)
-        pnl = trip["pnl"] if trip and trip.get("pnl") is not None else (
-            round(o.get("booked", 0.0) + (price - o["avg"]) * o["lots"] * lot, 2) if price is not None and o.get("avg") else None)
-        o.pop("partialPending", None)
-        self._exit_alerted = None
-        self._record("info", f"{why}: the paper account is already flat in {L.fmt(o.get('strike'))} {o['side']} "
-                             f"(sold @ {L.fmt(price)}); closing the trade from the paper fills", side=o["side"], now=now)
-        return L.on_exited(self.state, spot, pnl, now)
-
-    def _trip(self, sid, o):
-        """The paper round trip of the open trade: same option, started at or after its entry candle closed."""
-        if not self.broker or not self.broker.engine:
-            return None
-        return self.broker.round_trip(sid, o.get("entryAt") or "00:00")
-
-    def _exit_failed(self, o, what, why, now):
-        """An exit / partial order failed: the trade stays open and the rules try again on the next tick (stop checks
-        keep running). Logged at most once a minute per reason; the first failure of a trade is a Telegram alert."""
-        o.pop("exiting", None)
-        o.pop("partialPending", None)
-        key = (what, why)
-        last = self._exit_errors.get(key)
-        if last is None or (now - last).total_seconds() >= 60:
-            self._exit_errors[key] = now
-            self._record("error", f"{what} not filled: {why}; retrying on the next tick", side=o.get("side"), now=now)
-        if self._exit_alerted != o.get("entryAt"):
-            self._exit_alerted = o.get("entryAt")
-            self._alert(f"⚠️ {self.name}: {what.lower()} not filled ({why}); retrying on every tick")
-
-    def _alert(self, text):
-        for fn in list(self.alert_listeners):
-            try:
-                fn(self.name, text)
-            except Exception as e:
-                log.warning("alert listener: %s", e)
 
     # ------------------------------------------------------------ kill switch, summary, status
     def stop(self, exit_all=False, who=""):

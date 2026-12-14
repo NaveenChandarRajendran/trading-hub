@@ -1,6 +1,7 @@
 """
 scripts/toi_research.py - Nov-Dec 2026 research: every cached day (scripts/fetch_toi_research.py) replayed through the
-real Trending OI service (toi_algo_replay.Replay: the rules of toi_algo_logic.py, the paper engine's fills and charges)
+real services (toi_algo_replay.Replay: CLASSIC = toi_algo_service / toi_algo_logic, TIGHT = toi_tight_service /
+toi_tight_logic; the paper engine's fills and charges)
 with the CLASSIC and the TIGHT exit profile, compared. Read-only: temp paper stores, cached data, no database, no Dhan.
 
     python scripts/toi_research.py --check          # CLASSIC vs the real trades only
@@ -24,7 +25,7 @@ sys.path.insert(0, HERE)
 import toi_tight_config as T  # noqa: E402
 from store import IST, PaperJsonStore  # noqa: E402
 from toi_algo_replay import Replay  # noqa: E402
-from toi_algo_service import ToiAlgoService  # noqa: E402
+from toi_tight_service import ToiTightService  # noqa: E402
 
 CACHE = os.path.join(HERE, "data", "research", "toi")
 LOT = 65
@@ -136,7 +137,7 @@ PROFILES = {"classic": (None, {}), "tight": (T, {}), "v3 ₹5k": v3(5000), "v3 �
 
 def run_day(d, profile, store):
     config, settings = PROFILES[profile]
-    make = (lambda **kw: ToiAlgoService(**kw, config=config)) if config else None
+    make = ToiTightService if config else None
     r = Replay(d["day"], make=make, store=store, data=(d, d), path="nearer", stored=True, settings=settings or None).run()
     try:
         return replay_trades(r), r.events(), r.svc.broker.funds() if r.svc.broker else {}
@@ -355,7 +356,8 @@ def report(days, ok_days, skipped, check_lines, frm, to, rebuild_note):
     md.append(f"# Trending OI Algo: CLASSIC vs TIGHT exits, replay {frm} to {to}\n")
     md.append("Research only (14-Dec-2026): no rule or default was changed from these results. Read-only on the live database.\n")
     md.append("## How it was replayed\n")
-    md += ["- **Rules:** the real `toi_algo_service.ToiAlgoService`, so the rules come from `toi_algo_logic.py`; nothing is re-implemented.",
+    md += ["- **Rules:** the real services, so nothing is re-implemented: CLASSIC = `toi_algo_service` / `toi_algo_logic.py` "
+           "(unchanged), TIGHT and v3 = `toi_tight_service` / `toi_tight_logic.py`.",
            "  - CLASSIC = the Trending OI Algo's defaults; TIGHT = `toi_tight_config`.",
            "  - Fills and charges come from the paper engine.",
            "  - Each profile runs through all days in one paper account (₹5,00,000), so the week stop and capital carry over.",

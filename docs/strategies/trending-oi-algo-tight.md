@@ -8,8 +8,8 @@ entries as the Trending OI Algo** ([trending-oi-algo.md](trending-oi-algo.md)) a
 - **Numbers:** every number is in `backend/toi_tight_config.py` (DEFAULTS) and can be changed on the algo's Settings
   page; each change is logged old → new. An open trade keeps the exit settings it was opened with (`o["tight"]`).
 - **The exit profile** (`tight`) is fixed in the config. It is not a setting and the API refuses it.
-- **Code:** `backend/toi_algo_logic.py` (`tight_*`, `size_lots`, `day_stop`) and `backend/toi_algo_service.py`
-  (the same service class as the classic algo, with this config).
+- **Code:** `backend/toi_tight_logic.py` (built on the classic rules in `toi_algo_logic.py`, which it never changes) and
+  `backend/toi_tight_service.py` (`ToiTightService`, a subclass of the classic service, which it never changes).
 
 The CE side is described below; PE mirrors it. **R** = |entry index − initial index stop| in points. "In favour" is
 measured on the NIFTY index from the entry spot.
