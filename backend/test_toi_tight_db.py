@@ -81,3 +81,34 @@ def test_own_tables_settings_strategy_and_restart(pg):
         cur.execute("SELECT count(*) FROM toi_algo_events")
         assert cur.fetchone()[0] == classic_events
     r.close()
+
+
+def test_tight_has_its_own_pool_the_shared_one_can_be_exhausted(pg):
+    """Tight's records go through TightPool (2 connections): with every connection of the shared pool (4) checked out,
+    Tight still reads and writes, and it never takes one of the shared ones."""
+    from datetime import datetime as dt
+
+    import psycopg2.pool
+
+    from toi_tight_store import TightPool
+    own = TightPool(DSN)
+    held = [pg._pool.getconn() for _ in range(4)]  # the shared pool, exhausted
+    try:
+        with pytest.raises(psycopg2.pool.PoolError):
+            pg._pool.getconn()
+        toi = PgTightStore(own)
+        now = dt(2026, 12, 14, 10, 0, tzinfo=IST)
+        toi.add_event({"day": DAY, "ts": now, "type": "info", "side": None, "message": "own pool", "details": {}})
+        toi.save_state(DAY, {"day": DAY, "trades": 0}, now)
+        toi.save_settings({"timeStopMin": 40}, now, changes={"timeStopMin": (45, 40)}, who="test")
+        assert toi.events(DAY)[-1]["message"] == "own pool" and toi.state(DAY)["trades"] == 0
+        assert toi.settings() == {"timeStopMin": 40}
+        conns = [own._pool.getconn() for _ in range(2)]  # its own pool has 2
+        with pytest.raises(psycopg2.pool.PoolError):
+            own._pool.getconn()
+        for c in conns:
+            own._pool.putconn(c)
+    finally:
+        for c in held:
+            pg._pool.putconn(c)
+        own.close()

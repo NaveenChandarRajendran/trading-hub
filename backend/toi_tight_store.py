@@ -10,7 +10,7 @@ import json
 from datetime import datetime
 
 from algo_settings import MemorySettings, PgSettings
-from store import IST
+from store import IST, PgStore
 from toi_tight_config import SLUG
 
 
@@ -137,3 +137,20 @@ class PgTightStore:
 
     def save_settings(self, settings, now, changes=None, who=""):
         self.settings_store.save(self.slug, settings, changes or {}, who, now)
+
+
+class TightPool:
+    """Tight Exits' own small connection pool (2 by default) on the same database: its toi_tight_* tables and its
+    settings never take or wait for a connection of the shared pool (store.PgStore, 4) that the other algos, the paper
+    engine and the pages use. Same commit / rollback behaviour as store.PgStore (whose code is not changed). The schema
+    is created by the shared store at startup, so this pool runs no DDL."""
+
+    def __init__(self, dsn, maxconn=2):
+        import psycopg2.pool
+        self._pool = psycopg2.pool.ThreadedConnectionPool(1, maxconn, dsn)
+
+    _cursor = PgStore._cursor
+
+    def close(self):
+        if not self._pool.closed:
+            self._pool.closeall()

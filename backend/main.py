@@ -269,7 +269,7 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
     if paper and toi_tight_mode in ("paper", "signals") and getattr(paper.store, "pg", None) is not None:
         from toi_algo_service import ToiData
         from toi_tight_service import ToiTightService
-        from toi_tight_store import PgTightStore
+        from toi_tight_store import PgTightStore, TightPool
 
         def tight_history(future_id=None):
             sessions = recent_sessions(datetime.now(IST).date())
@@ -284,7 +284,9 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             entry, _cached = tracker.chains.get("NIFTY", expiry)
             return {"spot": entry.chain["spot"], "oc": entry.chain["oc"], "lotSize": lot_size("NIFTY", expiry)}
 
-        tight = ToiTightService(paper.store, PgTightStore(paper.store.pg), paper, paper.instruments, ToiData(
+        tight_dsn = os.getenv("DATABASE_URL", "").strip()  # its own 2-connection pool, off the shared one (tests: shared)
+        tight_pg = TightPool(tight_dsn) if tight_dsn else paper.store.pg
+        tight = ToiTightService(paper.store, PgTightStore(tight_pg), paper, paper.instruments, ToiData(
             expiries=lambda: get_expiries("NIFTY"), chain=tight_chain,
             trending_rows=lambda interval: trending_oi_body("NIFTY", get_expiries("NIFTY")[0], interval)["rows"],
             intraday=lambda: tight_history(), future_intraday=lambda sid: tight_history(sid),
