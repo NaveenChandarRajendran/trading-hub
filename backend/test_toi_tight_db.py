@@ -84,15 +84,15 @@ def test_own_tables_settings_strategy_and_restart(pg):
 
 
 def test_tight_has_its_own_pool_the_shared_one_can_be_exhausted(pg):
-    """Tight's records go through TightPool (2 connections): with every connection of the shared pool (4) checked out,
-    Tight still reads and writes, and it never takes one of the shared ones."""
+    """Tight's records go through TightPool (2 connections): with every connection of the shared pool checked out,
+    Tight still reads and writes, and it never takes one of the shared ones (whatever the shared size)."""
     from datetime import datetime as dt
 
     import psycopg2.pool
 
     from toi_tight_store import TightPool
     own = TightPool(DSN)
-    held = [pg._pool.getconn() for _ in range(4)]  # the shared pool, exhausted
+    held = [pg._pool.getconn() for _ in range(pg._pool.maxconn)]  # the shared pool, exhausted
     try:
         with pytest.raises(psycopg2.pool.PoolError):
             pg._pool.getconn()
