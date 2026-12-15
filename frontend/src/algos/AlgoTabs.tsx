@@ -6,6 +6,7 @@ import { downloadCsv } from '../shared/csv';
 import { Alert, EmptyState, Heatmap, Pill, Segmented, Stat, Status } from '../shared/ui';
 import { buildCalendar, istToday } from '../apps/paper-trade/logic/calendar';
 import { hubApi, type AlgoSummary, type FieldValue, type SettingField } from './api';
+import { algoBySlug } from './registry';
 import {
   EVENT_TONE, REPORT_PRESETS, STATE_DOT, daysCsv, eventsCsv, hhmm, hhmmss, money, parseField, presetRange, renderMarkdown, sameValue,
   fieldText, showValue, toneOf, tradesCsv, type ReportPreset,
@@ -272,13 +273,14 @@ export function ReportsTab({ slug }: { slug: string }) {
         ) : (
           <div className="algos-scroll">
             <table className="t">
-              <thead><tr><th>Date</th><th>Trades</th><th>Won</th><th>Lost</th><th>Realized</th><th>Charges</th><th>Net</th></tr></thead>
+              <thead><tr><th>Date</th><th>Trades</th><th>Won</th><th>Lost</th><th>Realized</th><th>Charges</th><th>Net</th><th aria-label="Trade Recap" /></tr></thead>
               <tbody>
                 {[...d.days].reverse().map((x) => (
                   <tr key={x.date}>
                     <td>{x.date}</td><td className="num">{x.trades}</td><td className="num">{x.wins ?? '–'}</td><td className="num">{x.losses ?? '–'}</td>
                     <td className={`num ${toneOf(x.realized)}`}>{money(x.realized)}</td><td className="num">{money(x.charges).replace('+', '')}</td>
                     <td className={`num ${toneOf(x.net)}`}>{money(x.net)}</td>
+                    <td>{recapHref(slug, x.date) && <a href={recapHref(slug, x.date)!} title="This day's P&L curve in Trade Recap">Recap</a>}</td>
                   </tr>
                 ))}
               </tbody>
@@ -392,4 +394,10 @@ export function SettingsTab({ slug }: { slug: string }) {
       </section>
     </>
   );
+}
+
+/** Trade Recap for this algo's account on that day (#/trade-recap?day=…&strategy=…), or null for an unknown algo. */
+function recapHref(slug: string, day: string): string | null {
+  const name = algoBySlug(slug)?.strategyName;
+  return name ? `#/trade-recap?${new URLSearchParams({ day, strategy: name })}` : null;
 }
