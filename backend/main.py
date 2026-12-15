@@ -121,7 +121,8 @@ def strategy_live(paper, algo, st, options=None, toi=None, orb=None, orbq=None, 
 
 
 def create_app(tracker, track=(), security_ids=None, paper=None, instruments=None, algo_mode=None, scalper=None, *, auth,
-               ui_dir=None, toi_mode=None, orb_mode=None, telegram=None, orb_quick_mode=None, toi_tight_mode=None):
+               ui_dir=None, toi_mode=None, orb_mode=None, telegram=None, orb_quick_mode=None, toi_tight_mode=None,
+               recap_db=None):
     """telegram: {"token", "chat_id", "user"} starts the PAPER-only Telegram bot (ADR 0015; needs paper), or a
     function (paper, strategies) -> bot with start() / stop() (tests). None: no bot.
     paper: optional paper_api.PaperService; its routes and feed are added when given.
@@ -331,6 +332,17 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
 
     bots = []  # the Telegram bot, once the strategies exist (below)
 
+    recorder = recap_svc = None  # Trade Recap (ADR 0020): read-only per-minute P&L of every active paper account
+    if paper and recap_db is not None:
+        from holidays import NSE_HOLIDAYS as _HOLIDAYS
+        from pnl_recorder import PnlRecorder, paper_sources
+        from recap_api import RecapService
+        recorder = PnlRecorder(paper_sources(paper, [("OI Breakout Algo", algo), ("Trending OI Algo", toi),
+                                                     ("Trending OI – Tight Exits", tight), ("ORB Algo", orb),
+                                                     ("ORB Quick", orbq)]),
+                               recap_db, paper.clock, holidays=frozenset(_HOLIDAYS), instruments=paper.instruments)
+        recap_svc = RecapService(recap_db, paper.clock, paper.instruments, frozenset(_HOLIDAYS))
+
     @asynccontextmanager
     async def lifespan(_app):
         tracker.start()
@@ -343,6 +355,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             toi.start()
         if tight:
             tight.start()
+        if recorder:
+            recorder.start()
         if orb:
             orb.start()
         if orbq:
@@ -365,6 +379,8 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
             bot.stop()
         if scalper:
             scalper.stop()
+        if recorder:
+            recorder.stop()
         for svc in (algo, toi, orb, orbq, tight):
             if svc:
                 svc.stop_thread()
@@ -570,6 +586,9 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         import toi_algo_api
         toi_algo_api.register(app, toi)
         app.state.toi_algo = toi
+    if recap_svc is not None:
+        import recap_api
+        recap_api.register(app, recap_svc)
     if tight:
         import toi_tight_api
         toi_tight_api.register(app, tight)
@@ -598,6 +617,15 @@ def create_app(tracker, track=(), security_ids=None, paper=None, instruments=Non
         scalper_api.register(app, scalper, strategies)
         app.state.scalper = scalper
     return app
+
+
+def recap_db(env=os.environ):
+    """Trade Recap's own 2-connection pool (pnl_recorder.RecapDb) on DATABASE_URL, or None (no recorder) when unset."""
+    dsn = env.get("DATABASE_URL", "").strip()
+    if not dsn:
+        return None
+    from pnl_recorder import RecapDb
+    return RecapDb(dsn)
 
 
 def telegram_config(env=os.environ):
@@ -688,7 +716,7 @@ def main():
     logging.getLogger("main").info("Open http://%s:%s and log in (users: scripts/create_user.py)", a.host, a.port)
     uvicorn.run(create_app(tracker, track, paper=paper, algo_mode=algo_config.MODE, scalper=True, auth=auth,
                            ui_dir=UI_DIR, toi_mode=toi_cfg.MODE, orb_mode=orb_cfg.MODE, telegram=telegram_config(),
-                           orb_quick_mode=orbq_cfg.MODE, toi_tight_mode=tight_cfg.MODE),
+                           orb_quick_mode=orbq_cfg.MODE, toi_tight_mode=tight_cfg.MODE, recap_db=recap_db()),
                 host=a.host, port=a.port, log_level="info")
 
 

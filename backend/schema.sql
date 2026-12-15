@@ -659,3 +659,22 @@ CREATE TABLE IF NOT EXISTS th_builder_rules (
     updated_at  timestamptz NOT NULL
 );
 CREATE INDEX IF NOT EXISTS th_builder_rules_user ON th_builder_rules (user_id);
+
+-- Trade Recap (pnl_recorder.py, ADR 0020): every active paper account's P&L once a minute, 09:15-15:30 IST, written by
+-- the recorder on its own connection (read-only on the paper accounts). minute = IST "HH:MM"; missing minutes stay
+-- missing. th_recap_contract keeps each option's label so markers read well after its expiry leaves the instrument list.
+CREATE TABLE IF NOT EXISTS th_pnl_minute (
+    trade_date  date             NOT NULL,
+    account_id  integer          NOT NULL,
+    minute      text             NOT NULL,          -- IST "HH:MM"
+    realized    double precision NOT NULL,
+    unrealized  double precision NOT NULL,
+    charges     double precision NOT NULL,
+    net         double precision NOT NULL,          -- realized + unrealized - charges
+    PRIMARY KEY (trade_date, account_id, minute)
+);
+CREATE TABLE IF NOT EXISTS th_recap_contract (
+    security_id bigint  PRIMARY KEY,
+    name        text    NOT NULL,                   -- NIFTY 26000 PE
+    lot_size    integer
+);
