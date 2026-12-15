@@ -19,10 +19,8 @@ const MAX_ACCOUNTS = 6;
 const money = (v: number | null | undefined) => (v == null ? '–' : `${v < 0 ? '−' : ''}₹${inr(2)(Math.abs(v))}`);
 const tone = (v: number | null | undefined) => (v == null || v === 0 ? undefined : v > 0 ? 'up' as const : 'down' as const);
 
-/** Where the data comes from (the backend; MOCK mode plugs saved scenarios in here). */
-function pickSource(_mock: string | null): { source: RecapSource; mock: string | null } {
-  return { source: recapApi, mock: null };
-}
+/** Where the data comes from: the backend. */
+const source: RecapSource = recapApi;
 
 function defaultSelection(list: RecapAccountRef[], wanted: number[], strategy: string | null): number[] {
   const ids = new Set(list.map((a) => a.id));
@@ -45,7 +43,6 @@ function defaultSelection(list: RecapAccountRef[], wanted: number[], strategy: s
 export default function TradeRecapApp() {
   const { search } = useLocation();
   const params = useMemo(() => parseParams(search), [search]);
-  const { source, mock } = useMemo(() => pickSource(params.mock), [params.mock]);
   const [accounts, setAccounts] = useState<RecapAccountRef[] | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [day, setDay] = useState(params.day ?? istDay(new Date()));
@@ -61,7 +58,7 @@ export default function TradeRecapApp() {
       setSelected(defaultSelection(list, params.accounts, params.strategy));
     }).catch((e) => !ac.signal.aborted && setError(String((e as Error).message ?? e)));
     return () => ac.abort();
-  }, [source, params.accounts, params.strategy]);
+  }, [params.accounts, params.strategy]);
 
   const load = useCallback((signal?: AbortSignal) => {
     if (!selected.length) return Promise.resolve();
@@ -70,7 +67,7 @@ export default function TradeRecapApp() {
       .then((d) => { setData(d); setError(null); })
       .catch((e) => { if (!signal?.aborted) setError(String((e as Error).message ?? e)); })
       .finally(() => setLoading(false));
-  }, [source, day, selected]);
+  }, [day, selected]);
 
   useEffect(() => {
     const ac = new AbortController();
@@ -117,7 +114,7 @@ export default function TradeRecapApp() {
     g.fillText(`${ordered.map((a) => a.name).join(' vs ')} · ${longDay(day)}`, 12, 19);
     g.fillStyle = css.getPropertyValue('--text-2').trim();
     g.font = '12px Inter, system-ui, sans-serif';
-    g.fillText(`Final ${money(primary.final)} · Peak ${money(primary.peak?.net)} ${primary.peak?.t ?? ''} · Low ${money(primary.low?.net)} ${primary.low?.t ?? ''} · Gave back ${money(primary.gaveBack)}${mock ? ' · MOCK DATA' : ''}`, 12, 36);
+    g.fillText(`Final ${money(primary.final)} · Peak ${money(primary.peak?.net)} ${primary.peak?.t ?? ''} · Low ${money(primary.low?.net)} ${primary.low?.t ?? ''} · Gave back ${money(primary.gaveBack)}`, 12, 36);
     g.drawImage(shot, 0, head);
     out.toBlob((b) => {
       if (!b) return;
@@ -156,7 +153,6 @@ export default function TradeRecapApp() {
           </Popover>
         </div>
         <div className="toolbar-end">
-          {mock && <Pill tone="warn">MOCK DATA · {mock}</Pill>}
           {status && (status.kind === 'closed' ? <Pill tone="neutral">{status.text}</Pill>
             : status.kind === 'past' ? <Pill tone="neutral">{status.text}</Pill>
             : <Status kind={status.kind}>{status.text}</Status>)}

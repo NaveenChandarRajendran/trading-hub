@@ -19,7 +19,7 @@ export interface RecapDay {
 }
 export interface RecapAccountRef { id: number; name: string; kind: 'algo' | 'manual'; active: boolean }
 
-/** Where the page reads from: the backend, or (MOCK mode) saved scenarios. */
+/** Where the page reads from (the backend). */
 export interface RecapSource {
   accounts: (signal?: AbortSignal) => Promise<RecapAccountRef[]>;
   day: (day: string, ids: number[], signal?: AbortSignal) => Promise<RecapDay>;

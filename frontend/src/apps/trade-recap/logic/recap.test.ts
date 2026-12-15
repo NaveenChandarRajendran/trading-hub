@@ -64,8 +64,8 @@ describe('status, empty states, polling, params', () => {
   });
 
   it('url params', () => {
-    expect(parseParams('?day=2026-12-14&accounts=12,17,x&mock=day')).toEqual({ day: '2026-12-14', accounts: [12, 17], strategy: null, mock: 'day' });
-    expect(parseParams('?day=14-12-2026&strategy=Trending%20OI%20Algo')).toEqual({ day: null, accounts: [], strategy: 'Trending OI Algo', mock: null });
+    expect(parseParams('?day=2026-12-14&accounts=12,17,x')).toEqual({ day: '2026-12-14', accounts: [12, 17], strategy: null });
+    expect(parseParams('?day=14-12-2026&strategy=Trending%20OI%20Algo')).toEqual({ day: null, accounts: [], strategy: 'Trending OI Algo' });
     expect(minutes('15:28')).toEqual(['15:28', '15:29', '15:30']);
   });
 });

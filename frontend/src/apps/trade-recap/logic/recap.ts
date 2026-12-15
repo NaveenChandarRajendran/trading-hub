@@ -110,9 +110,9 @@ export function nextPollMs(now: Date): number {
   return next.getTime() - now.getTime();
 }
 
-export interface RecapParams { day: string | null; accounts: number[]; strategy: string | null; mock: string | null }
+export interface RecapParams { day: string | null; accounts: number[]; strategy: string | null }
 
-/** ?day=2026-12-14&accounts=12,17 | &strategy=Trending%20OI%20Algo | &mock=day */
+/** ?day=2026-12-14&accounts=12,17 | &strategy=Trending%20OI%20Algo */
 export function parseParams(search: string): RecapParams {
   const q = new URLSearchParams(search);
   const day = q.get('day');
@@ -120,7 +120,6 @@ export function parseParams(search: string): RecapParams {
     day: day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null,
     accounts: (q.get('accounts') ?? '').split(',').map((x) => Number(x)).filter((x) => Number.isInteger(x) && x > 0),
     strategy: q.get('strategy'),
-    mock: q.get('mock'),
   };
 }
 
