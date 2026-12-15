@@ -136,7 +136,7 @@ Landing page (`/`), at the top of the sidebar above Manual / Live. Run the backe
   feed. Trending OI is empty after midnight until the first snapshot (the tracker starts fresh each day).
   Backend refactor: `/api/quotes`, `/api/history` and `/api/trending-oi` bodies moved into shared helpers in `main.py`.
 
-## Trade Recap — 15-Dec-2026 (`feature/trade-recap`, ADR 0020; not merged)
+## Trade Recap — 15-Dec-2026 (ADR 0020; merged into naveen-dev b990065, live from the 15:52 restart on 15-Dec; recording from 16-Dec 09:15; MOCK mode removed)
 - **What it is:** Trading → Trade Recap. For a day and a paper account: the P&L curve 09:15–15:30 IST (one point a
   minute) with peak, low (with times), gave back (peak − final), won / lost, the trades as markers (▲ entry / add,
   ● partial, ▼ exit) and a trades table (CSV). Other accounts can be overlaid. Today updates live once a minute at
