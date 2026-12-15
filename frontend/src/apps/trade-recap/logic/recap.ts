@@ -70,7 +70,7 @@ export type PageStatus =
  *  (2 × the refresh); market closed after 15:30 or on a holiday / weekend; past days show their date. */
 export function pageStatus(d: RecapDay, now: Date): PageStatus {
   if (d.day !== d.today) return { kind: 'past', text: longDay(d.day) };
-  if (!d.live) return { kind: 'closed', text: 'Market closed' };
+  if (!d.live) return { kind: 'closed', text: istHm(now) < FIRST ? 'Opens 09:15 IST' : 'Market closed' };
   const last = d.accounts.flatMap((a) => (a.points.length ? [a.points[a.points.length - 1].t] : [])).sort().pop();
   const nowHm = istHm(now);
   const lag = last ? minuteIndex(nowHm) - minuteIndex(last) : 0;

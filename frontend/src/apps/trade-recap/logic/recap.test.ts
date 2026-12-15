@@ -43,7 +43,8 @@ describe('status, empty states, polling, params', () => {
   it('past day, market closed, live and stale', () => {
     expect(pageStatus({ ...d, today: '2026-12-15' }, ist('2026-12-15', '10:00'))).toEqual({ kind: 'past', text: '14 Dec 2026' });
     const today = { ...d, today: d.day, live: false };
-    expect(pageStatus(today, ist('2026-12-14', '16:00')).kind).toBe('closed');
+    expect(pageStatus(today, ist('2026-12-14', '16:00'))).toEqual({ kind: 'closed', text: 'Market closed' });
+    expect(pageStatus(today, ist('2026-12-14', '09:05'))).toEqual({ kind: 'closed', text: 'Opens 09:15 IST' });
     const live = { ...d, today: d.day, live: true, accounts: [{ ...acc, points: acc.points.filter((p) => p.t <= '11:05') }] };
     expect(pageStatus(live, ist('2026-12-14', '11:06', 5))).toEqual({ kind: 'live', text: 'Live · 11:05 IST' });
     expect(pageStatus(live, ist('2026-12-14', '11:09', 5))).toEqual({ kind: 'stale', text: 'Stale · 4m' });

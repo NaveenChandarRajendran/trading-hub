@@ -157,7 +157,7 @@ export default function TradeRecapApp() {
         </div>
         <div className="toolbar-end">
           {mock && <Pill tone="warn">MOCK DATA · {mock}</Pill>}
-          {status && (status.kind === 'closed' ? <Pill tone="neutral">Market closed</Pill>
+          {status && (status.kind === 'closed' ? <Pill tone="neutral">{status.text}</Pill>
             : status.kind === 'past' ? <Pill tone="neutral">{status.text}</Pill>
             : <Status kind={status.kind}>{status.text}</Status>)}
           {loading && <span className="muted">Loading…</span>}
