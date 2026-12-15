@@ -1,0 +1,18 @@
+/* Trade Recap. Tokens only; classes prefixed .tr-. Layout: toolbar card -> summary strip -> chart card -> trades card. */
+.ds.tr { display: flex; flex-direction: column; gap: var(--sp-4); }
+.ds.tr .toolbar { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--sp-3); }
+.ds.tr .tr-accounts { max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; justify-content: flex-start; }
+.ds .tr-account-list { display: flex; flex-direction: column; gap: var(--sp-2); padding: var(--sp-1); min-width: 260px; font-size: var(--fs-md); }
+.ds .tr-account { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--sp-2); cursor: pointer; }
+.ds .tr-account .muted, .ds .tr-hint { font-size: var(--fs-xs); }
+.ds .tr-hint { max-width: 260px; }
+.ds.tr .tr-chart { height: 380px; width: 100%; }
+.ds.tr .tr-legend { display: flex; flex-wrap: wrap; gap: var(--sp-4); font-size: var(--fs-sm); color: var(--text-3); }
+.ds.tr .tr-key::before { content: ''; display: inline-block; width: 14px; height: 2px; margin-right: var(--sp-1);
+  vertical-align: middle; background: var(--text-3); }
+.ds.tr .tr-key.main::before { height: 3px; background: var(--up); }
+.ds.tr .tr-key b { font-weight: 600; color: var(--text-2); }
+.ds.tr .tr-key b.up { color: var(--up); }
+.ds.tr .tr-key b.down { color: var(--down); }
+.ds.tr .tr-trades td:nth-child(2), .ds.tr .tr-trades td:nth-child(3), .ds.tr .tr-trades td:last-child,
+.ds.tr .tr-trades th:nth-child(2), .ds.tr .tr-trades th:nth-child(3), .ds.tr .tr-trades th:last-child { text-align: left; }
