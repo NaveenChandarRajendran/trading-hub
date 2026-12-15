@@ -162,6 +162,14 @@ export const apps: AppEntry[] = [
     component: lazy(() => import('./trade-window/TradeWindowApp')),
   },
   {
+    id: 'trade-recap',
+    group: 'trading',
+    name: 'Trade Recap',
+    path: '/trade-recap',
+    icon: '∿',
+    component: lazy(() => import('./trade-recap/TradeRecapApp')),
+  },
+  {
     id: 'strategy-builder',
     group: 'trading',
     name: 'Strategy Builder',

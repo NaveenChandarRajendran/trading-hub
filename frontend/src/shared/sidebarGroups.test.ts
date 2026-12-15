@@ -13,7 +13,7 @@ describe('sidebar groups', () => {
     expect(g.map((x) => x.label)).toEqual(['', 'Trading', 'Analysis (Live)', 'Analysis (Manual)', 'Planning']); // '' = no header
     expect(g[0].apps.map((a) => a.id)).toEqual(['dashboard', 'strategies', 'algos']);
     expect(apps[0].id).toBe('dashboard'); // landing page
-    expect(g[1].apps.map((a) => a.id)).toEqual(['paper-trade', 'scalper', 'trade-window', 'strategy-builder']);
+    expect(g[1].apps.map((a) => a.id)).toEqual(['paper-trade', 'scalper', 'trade-window', 'trade-recap', 'strategy-builder']);
     expect(g[2].apps.map((a) => a.id)).toEqual(['trending-oi', 'oi-change-live', 'sensibull-oi-live', 'oi-support-resistance-live', 'index-components']);
     expect(g[3].apps.map((a) => a.id)).toEqual(['option-strategy', 'sensibull-oi', 'oi-support-resistance', 'premium-analysis', 'pcr-trend']);
     expect(g[4].apps.map((a) => a.id)).toEqual(['growth-plan']);

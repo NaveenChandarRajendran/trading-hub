@@ -136,6 +136,24 @@ Landing page (`/`), at the top of the sidebar above Manual / Live. Run the backe
   feed. Trending OI is empty after midnight until the first snapshot (the tracker starts fresh each day).
   Backend refactor: `/api/quotes`, `/api/history` and `/api/trending-oi` bodies moved into shared helpers in `main.py`.
 
+## Trade Recap — 15-Dec-2026 (`feature/trade-recap`, ADR 0020; not merged)
+- **What it is:** Trading → Trade Recap. For a day and a paper account: the P&L curve 09:15–15:30 IST (one point a
+  minute) with peak, low (with times), gave back (peak − final), won / lost, the trades as markers (▲ entry / add,
+  ● partial, ▼ exit) and a trades table (CSV). Other accounts can be overlaid. Today updates live once a minute at
+  hh:mm:05; past days work from the recorder's first day (no backfill). PNG download of the chart.
+- **Backend:**
+  - `pnl_recorder.py`: read-only, hh:mm:03 each trading minute; one engine lock at a time with a 200 ms try (busy =
+    a gap); one batched insert a minute on its own 2-connection pool.
+  - `recap.py` (maths), `recap_api.py` (`/api/recap/accounts`, `/api/recap?day&accounts`, owner only).
+  - Tables `th_pnl_minute`, `th_recap_contract`. `main.py`: additions only (`recap_db`).
+- **Frontend:** `src/apps/trade-recap/` (TradeRecapApp, RecapChart on lightweight-charts, logic + tests).
+- **Open it:** http://127.0.0.1:8000/#/trade-recap (`?day=2026-12-16&accounts=12,17` or `&strategy=<name>`).
+- **Tests:** `test_recap.py` (11: the 14-Dec trade's curve, peak / low / gave back, gaps, markers, the recorder's lock
+  rules with a fake engine and a real paper engine, the API with a fake store, create_app wiring) and
+  `logic/recap.test.ts`.
+- **Limits:** v1 leaves out Strategy Builder's options strategies; a manual account appears on a day only once it
+  is used that day; a busy engine lock (> 200 ms) or a backend restart leaves gaps.
+
 ## Trending OI Algo – Tight Exits — 14-Dec-2026 (`feature/toi-tight-exits`, ADR 0019)
 - **What it is:** a second paper algo with the Trending OI Algo's entries and new exits (rules:
   `docs/strategies/trending-oi-algo-tight.md`).
